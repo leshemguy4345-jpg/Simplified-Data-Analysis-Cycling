@@ -18,6 +18,8 @@ CORE_VARIABLES: dict[str, tuple[str, str]] = {
     "Speed": ("speed_kmh", "km/h"),
 }
 
+PHASE_SCOPES = ("Increasing", "Decreasing", "Whole trial")
+
 
 def _numeric(df: pd.DataFrame, column: str) -> pd.Series:
     if column not in df.columns:
@@ -42,10 +44,33 @@ def _window_means(
     return means, int(mask.sum())
 
 
+def _normalize_scope(scope: str | None) -> str | None:
+    if scope is None:
+        return None
+    text = str(scope).strip().lower()
+    if text in {"whole", "whole trial", "all", "overall"}:
+        return None
+    if text.startswith("inc"):
+        return "Increasing"
+    if text.startswith("dec"):
+        return "Decreasing"
+    raise ValueError("scope must be Increasing, Decreasing, or Whole trial.")
+
+
+def _filter_scope(events: pd.DataFrame, scope: str | None) -> pd.DataFrame:
+    phase = _normalize_scope(scope)
+    if phase is None or events.empty:
+        return events.copy()
+    if "Phase" not in events.columns:
+        return events.iloc[0:0].copy()
+    return events.loc[events["Phase"].astype("string").eq(phase)].copy()
+
+
 def bad_gear_windows(
     df: pd.DataFrame,
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
+    scope: str | None = None,
 ) -> pd.DataFrame:
     """One row per confirmed shift, using the preceding window as the 'sad gear' period."""
     variables = CORE_VARIABLES if variables is None else variables
@@ -56,13 +81,18 @@ def bad_gear_windows(
         return pd.DataFrame()
 
     rows: list[dict[str, object]] = []
-    for idx, event in shift_rows.iterrows():
-        event_time = pd.to_numeric(pd.Series([event.get("shift_time_s", event.get("elapsed_time_s"))]), errors="coerce").iloc[0]
+    for _idx, event in shift_rows.iterrows():
+        event_time = pd.to_numeric(
+            pd.Series([event.get("shift_time_s", event.get("elapsed_time_s"))]),
+            errors="coerce",
+        ).iloc[0]
         if not np.isfinite(event_time):
             continue
         means, n_samples = _window_means(df, float(event_time), window_s, variables)
+        phase = event.get("grade_phase", pd.NA)
         row: dict[str, object] = {
             "Event": "Sad gear",
+            "Phase": phase,
             "Event time (s)": float(event_time),
             "Window start (s)": float(event_time) - float(window_s),
             "Window end (s)": float(event_time),
@@ -75,7 +105,7 @@ def bad_gear_windows(
         }
         row.update(means)
         rows.append(row)
-    return pd.DataFrame(rows)
+    return _filter_scope(pd.DataFrame(rows), scope)
 
 
 def grade_change_times(df: pd.DataFrame) -> pd.DataFrame:
@@ -103,13 +133,16 @@ def grade_change_times(df: pd.DataFrame) -> pd.DataFrame:
     stages["Previous grade (%)"] = stages["Grade (%)"].shift(1)
     stages = stages.iloc[1:].copy()
     stages["Stage"] = stages["stage"].astype(int)
-    return stages[["Event time (s)", "Stage", "Previous grade (%)", "Grade (%)"]].reset_index(drop=True)
+    delta = stages["Grade (%)"] - stages["Previous grade (%)"]
+    stages["Phase"] = np.where(delta.gt(0), "Increasing", np.where(delta.lt(0), "Decreasing", pd.NA))
+    return stages[["Event time (s)", "Stage", "Previous grade (%)", "Grade (%)", "Phase"]].reset_index(drop=True)
 
 
 def happy_gear_windows(
     df: pd.DataFrame,
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
+    scope: str | None = None,
 ) -> pd.DataFrame:
     """One row per grade change, using the preceding window as the 'happy gear' period."""
     variables = CORE_VARIABLES if variables is None else variables
@@ -123,6 +156,7 @@ def happy_gear_windows(
         means, n_samples = _window_means(df, event_time, window_s, variables)
         row: dict[str, object] = {
             "Event": "Happy gear",
+            "Phase": event.get("Phase", pd.NA),
             "Event time (s)": event_time,
             "Window start (s)": event_time - float(window_s),
             "Window end (s)": event_time,
@@ -133,18 +167,19 @@ def happy_gear_windows(
         }
         row.update(means)
         rows.append(row)
-    return pd.DataFrame(rows)
+    return _filter_scope(pd.DataFrame(rows), scope)
 
 
 def bad_happy_summary(
     df: pd.DataFrame,
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
+    scope: str | None = None,
 ) -> pd.DataFrame:
     """Summary across event-level window means for sad vs happy gear periods."""
     variables = CORE_VARIABLES if variables is None else variables
-    bad = bad_gear_windows(df, window_s=window_s, variables=variables)
-    happy = happy_gear_windows(df, window_s=window_s, variables=variables)
+    bad = bad_gear_windows(df, window_s=window_s, variables=variables, scope=scope)
+    happy = happy_gear_windows(df, window_s=window_s, variables=variables, scope=scope)
     rows: list[dict[str, object]] = []
     for label, (_column, units) in variables.items():
         bad_vals = pd.to_numeric(bad.get(label, pd.Series(dtype=float)), errors="coerce").dropna()
@@ -171,11 +206,12 @@ def compare_bad_happy(
     analyses: Mapping[str, pd.DataFrame],
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
+    scope: str | None = None,
 ) -> pd.DataFrame:
     """Long summary table for multiple uploaded conditions."""
     frames: list[pd.DataFrame] = []
     for condition, df in analyses.items():
-        s = bad_happy_summary(df, window_s=window_s, variables=variables)
+        s = bad_happy_summary(df, window_s=window_s, variables=variables, scope=scope)
         if s.empty:
             continue
         s.insert(0, "Condition", condition)
