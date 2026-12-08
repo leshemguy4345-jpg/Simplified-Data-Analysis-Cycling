@@ -14,7 +14,7 @@ This is a separate simplified build of Cycling FIT Lab. The full research applic
 
 ## Added
 
-- 5 s **Bad gear** windows immediately before confirmed shifts
+- 5 s **Sad gear** windows immediately before confirmed shifts
 - 5 s **Happy gear** windows immediately before protocol grade changes
 - Summary across event-level window means and downloadable event tables
 

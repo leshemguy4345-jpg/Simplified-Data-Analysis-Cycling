@@ -20,7 +20,7 @@ A simplified Streamlit version of Cycling FIT Lab focused on core cycling biomec
 - Compare 2-3 FIT files
 - Stage-aligned or elapsed-time file comparison
 - Folded increasing vs decreasing grade comparison
-- 5-second **Bad gear** windows: mean of each variable during the 5 s immediately before every confirmed gear shift
+- 5-second **Sad gear** windows: mean of each variable during the 5 s immediately before every confirmed gear shift
 - 5-second **Happy gear** windows: mean of each variable during the 5 s immediately before every protocol grade change
 - Event-level and summary CSV downloads
 

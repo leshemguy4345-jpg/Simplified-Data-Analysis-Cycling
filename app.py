@@ -299,27 +299,27 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
 
 
 def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
-    st.subheader("5-second bad gear vs happy gear")
+    st.subheader("5-second sad gear vs happy gear")
     st.caption(
-        "Bad gear = the 5.0 s immediately before each confirmed gear shift. Happy gear = the 5.0 s immediately before each grade change. "
+        "Sad gear = the 5.0 s immediately before each confirmed gear shift. Happy gear = the 5.0 s immediately before each grade change. "
         "Each event is averaged first, then the event-level means are summarized."
     )
     summary = bad_happy_summary(df, window_s=5.0)
     st.dataframe(summary, hide_index=True, width="stretch", column_config={
-        "Bad gear mean": st.column_config.NumberColumn(format="%.3f"),
-        "Bad gear SD": st.column_config.NumberColumn(format="%.3f"),
+        "Sad gear mean": st.column_config.NumberColumn(format="%.3f"),
+        "Sad gear SD": st.column_config.NumberColumn(format="%.3f"),
         "Happy gear mean": st.column_config.NumberColumn(format="%.3f"),
         "Happy gear SD": st.column_config.NumberColumn(format="%.3f"),
-        "Bad - happy": st.column_config.NumberColumn(format="%.3f"),
+        "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
     })
     bad = bad_gear_windows(df, window_s=5.0)
     happy = happy_gear_windows(df, window_s=5.0)
     c1, c2 = st.columns(2)
     with c1:
-        with st.expander(f"Bad gear events ({len(bad)})", expanded=False):
+        with st.expander(f"Sad gear events ({len(bad)})", expanded=False):
             st.dataframe(bad, hide_index=True, width="stretch")
             if not bad.empty:
-                st.download_button("Download bad gear windows", bad.to_csv(index=False).encode(), "bad_gear_5s_windows.csv", "text/csv", key=f"{key_prefix}_bad_dl")
+                st.download_button("Download sad gear windows", bad.to_csv(index=False).encode(), "sad_gear_5s_windows.csv", "text/csv", key=f"{key_prefix}_bad_dl")
     with c2:
         with st.expander(f"Happy gear events ({len(happy)})", expanded=False):
             st.dataframe(happy, hide_index=True, width="stretch")
@@ -549,7 +549,7 @@ def compare_mode() -> None:
         bh = compare_bad_happy(analyses, window_s=5.0)
         st.dataframe(bh, hide_index=True, width="stretch")
         if not bh.empty:
-            st.download_button("Download multi-file bad/happy summary", bh.to_csv(index=False).encode(), "multi_file_bad_happy.csv", "text/csv")
+            st.download_button("Download multi-file sad/happy summary", bh.to_csv(index=False).encode(), "multi_file_sad_happy.csv", "text/csv")
     with tabs[2]:
         compare_folded(analyses)
 
