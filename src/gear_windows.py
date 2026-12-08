@@ -47,7 +47,7 @@ def bad_gear_windows(
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
-    """One row per confirmed shift, using the preceding window as the 'bad gear' period."""
+    """One row per confirmed shift, using the preceding window as the 'sad gear' period."""
     variables = CORE_VARIABLES if variables is None else variables
     if "gear_shift" not in df.columns or "elapsed_time_s" not in df.columns:
         return pd.DataFrame()
@@ -62,7 +62,7 @@ def bad_gear_windows(
             continue
         means, n_samples = _window_means(df, float(event_time), window_s, variables)
         row: dict[str, object] = {
-            "Event": "Bad gear",
+            "Event": "Sad gear",
             "Event time (s)": float(event_time),
             "Window start (s)": float(event_time) - float(window_s),
             "Window end (s)": float(event_time),
@@ -141,7 +141,7 @@ def bad_happy_summary(
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
-    """Summary across event-level window means for bad vs happy gear periods."""
+    """Summary across event-level window means for sad vs happy gear periods."""
     variables = CORE_VARIABLES if variables is None else variables
     bad = bad_gear_windows(df, window_s=window_s, variables=variables)
     happy = happy_gear_windows(df, window_s=window_s, variables=variables)
@@ -155,13 +155,13 @@ def bad_happy_summary(
             {
                 "Variable": label,
                 "Units": units,
-                "Bad gear windows": int(len(bad_vals)),
-                "Bad gear mean": bad_mean,
-                "Bad gear SD": float(bad_vals.std(ddof=1)) if len(bad_vals) >= 2 else np.nan,
+                "Sad gear windows": int(len(bad_vals)),
+                "Sad gear mean": bad_mean,
+                "Sad gear SD": float(bad_vals.std(ddof=1)) if len(bad_vals) >= 2 else np.nan,
                 "Happy gear windows": int(len(happy_vals)),
                 "Happy gear mean": happy_mean,
                 "Happy gear SD": float(happy_vals.std(ddof=1)) if len(happy_vals) >= 2 else np.nan,
-                "Bad - happy": bad_mean - happy_mean if np.isfinite(bad_mean) and np.isfinite(happy_mean) else np.nan,
+                "Sad - happy": bad_mean - happy_mean if np.isfinite(bad_mean) and np.isfinite(happy_mean) else np.nan,
             }
         )
     return pd.DataFrame(rows)
