@@ -57,3 +57,10 @@ bash run_mac_linux.sh
 ## Deploy
 
 Deploy `app.py` with Streamlit Community Cloud, using the repository root as the working directory.
+
+## Graph overlay
+The main graph can overlay two selected variables at once using independent left and right Y-axes. In multi-file comparison, both selected variables can be overlaid across conditions.
+
+
+### Graph X axis
+The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 -> 0%) while preserving the point-by-point order within each stage. Stage-aligned multi-file and folded graphs also show grade (%) on the X axis.

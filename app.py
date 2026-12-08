@@ -15,7 +15,7 @@ from src.gear_windows import CORE_VARIABLES, bad_gear_windows, happy_gear_window
 from src.gearing import straight_block_teeth
 from src.multifile import add_stage_progress, stage_statistics
 from src.plot_utils import padded_axis_domain
-from src.stages import STAGE_DURATION_S
+from src.stages import STAGE_DURATION_S, STAGE_GRADES_PERCENT
 
 
 st.set_page_config(page_title="Cycling FIT Lab Simple", page_icon="🚴", layout="wide")
@@ -132,32 +132,104 @@ def stage_boundary_frame(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def line_chart(df: pd.DataFrame, variable_label: str, variable: str) -> None:
+
+
+def _grade_axis_for_protocol() -> alt.Axis:
+    """Show protocol grade labels while x preserves stage order and within-stage progression."""
+    centers = [i + 0.5 for i in range(len(STAGE_GRADES_PERCENT))]
+    expr = ""
+    for i, grade in enumerate(STAGE_GRADES_PERCENT):
+        condition = f"abs(datum.value - {i + 0.5}) < 0.01"
+        label = f"'{float(grade):g}%'"
+        expr += (" : " if expr else "")
+        expr += f"{condition} ? {label}"
+    expr += " : ''"
+    return alt.Axis(values=centers, labelExpr=expr, title="Grade (%)", labelAngle=0)
+
+
+def _protocol_x(df: pd.DataFrame) -> pd.Series:
+    """Continuous stage-position x coordinate, retaining every sample in protocol order."""
+    return pd.to_numeric(add_stage_progress(df).get("stage_position"), errors="coerce")
+
+
+def _folded_grade_axis(trace: pd.DataFrame) -> alt.Axis:
+    grades = sorted(float(x) for x in pd.to_numeric(trace.get("stage_grade_percent"), errors="coerce").dropna().unique())
+    diffs = [b - a for a, b in zip(grades[:-1], grades[1:]) if b > a]
+    step = min(diffs) if diffs else 1.0
+    centers = [g + step / 2.0 for g in grades]
+    expr = f"format(datum.value - {step / 2.0}, '.1f') + '%'"
+    return alt.Axis(values=centers, labelExpr=expr, title="Grade (%)", labelAngle=0)
+
+
+def dual_line_chart(
+    df: pd.DataFrame,
+    left_label: str,
+    left_variable: str,
+    right_label: str,
+    right_variable: str,
+) -> None:
     plot = pd.DataFrame({
+        "protocol_x": _protocol_x(df),
         "elapsed_time_s": pd.to_numeric(df.get("elapsed_time_s"), errors="coerce"),
-        "value": pd.to_numeric(df.get(variable), errors="coerce"),
+        "left_value": pd.to_numeric(df.get(left_variable), errors="coerce"),
+        "right_value": pd.to_numeric(df.get(right_variable), errors="coerce"),
         "stage": pd.to_numeric(df.get("stage_number"), errors="coerce"),
         "grade": pd.to_numeric(df.get("stage_grade_percent"), errors="coerce"),
-    }).dropna(subset=["elapsed_time_s", "value"])
-    if plot.empty:
-        st.info("No usable data are available for this variable.")
+    })
+    plot = plot.dropna(subset=["protocol_x"])
+    if plot[["left_value", "right_value"]].notna().sum().sum() == 0:
+        st.info("No usable data are available for these variables.")
         return
-    domain = padded_axis_domain(plot["value"])
-    chart = alt.Chart(plot).mark_line(clip=True).encode(
-        x=alt.X("elapsed_time_s:Q", title="Elapsed time (s)"),
-        y=alt.Y("value:Q", title=variable_label, scale=alt.Scale(domain=list(domain), zero=False, nice=False) if domain else alt.Scale(zero=False)),
-        tooltip=[
-            alt.Tooltip("elapsed_time_s:Q", title="Time (s)", format=".1f"),
-            alt.Tooltip("value:Q", title=variable_label, format=".3f"),
-            alt.Tooltip("stage:Q", title="Stage", format=".0f"),
-            alt.Tooltip("grade:Q", title="Grade (%)", format=".1f"),
-        ],
-    ).properties(height=460)
-    boundaries = stage_boundary_frame(df)
-    if not boundaries.empty:
-        rules = alt.Chart(boundaries.iloc[1:]).mark_rule(strokeDash=[5, 5], opacity=0.45).encode(x="boundary:Q")
-        chart = chart + rules
+
+    left_domain = padded_axis_domain(plot["left_value"])
+    right_domain = padded_axis_domain(plot["right_value"])
+
+    base_x = alt.X("protocol_x:Q", axis=_grade_axis_for_protocol(), scale=alt.Scale(domain=[0, len(STAGE_GRADES_PERCENT)]))
+    left = (
+        alt.Chart(plot.dropna(subset=["left_value"]))
+        .mark_line(clip=True, strokeWidth=2.0)
+        .encode(
+            x=base_x,
+            y=alt.Y(
+                "left_value:Q",
+                title=left_label,
+                axis=alt.Axis(orient="left"),
+                scale=alt.Scale(domain=list(left_domain), zero=False, nice=False) if left_domain else alt.Scale(zero=False),
+            ),
+            tooltip=[
+                alt.Tooltip("elapsed_time_s:Q", title="Time (s)", format=".1f"),
+                alt.Tooltip("left_value:Q", title=left_label, format=".3f"),
+                alt.Tooltip("stage:Q", title="Stage", format=".0f"),
+                alt.Tooltip("grade:Q", title="Grade (%)", format=".1f"),
+            ],
+        )
+    )
+    right = (
+        alt.Chart(plot.dropna(subset=["right_value"]))
+        .mark_line(clip=True, strokeWidth=2.0, strokeDash=[7, 4])
+        .encode(
+            x=base_x,
+            y=alt.Y(
+                "right_value:Q",
+                title=right_label,
+                axis=alt.Axis(orient="right"),
+                scale=alt.Scale(domain=list(right_domain), zero=False, nice=False) if right_domain else alt.Scale(zero=False),
+            ),
+            tooltip=[
+                alt.Tooltip("elapsed_time_s:Q", title="Time (s)", format=".1f"),
+                alt.Tooltip("right_value:Q", title=right_label, format=".3f"),
+                alt.Tooltip("stage:Q", title="Stage", format=".0f"),
+                alt.Tooltip("grade:Q", title="Grade (%)", format=".1f"),
+            ],
+        )
+    )
+    layers = [left, right]
+    boundaries = pd.DataFrame({"protocol_x": np.arange(1, len(STAGE_GRADES_PERCENT), dtype=float)})
+    rules = alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.35).encode(x="protocol_x:Q")
+    layers.append(rules)
+    chart = alt.layer(*layers).resolve_scale(y="independent").properties(height=460)
     st.altair_chart(chart, width="stretch")
+    st.caption(f"X axis shows protocol grade while preserving sample order. Solid line / left axis: {left_label}. Dashed line / right axis: {right_label}.")
 
 
 def folded_trace(data: pd.DataFrame, variable: str, condition: str | None = None) -> pd.DataFrame:
@@ -176,13 +248,31 @@ def folded_trace(data: pd.DataFrame, variable: str, condition: str | None = None
     dec = trace.loc[trace["stage_number"].ge(peak_stage)].copy()
     if inc.empty or dec.empty:
         return pd.DataFrame()
-    inc["folded_elapsed_s"] = inc["elapsed_time_s"] - float(inc["elapsed_time_s"].min())
-    dec["folded_elapsed_s"] = float(dec["elapsed_time_s"].max()) - dec["elapsed_time_s"]
+    # Keep the point-by-point trace, but express the horizontal position as
+    # grade stage + within-stage progress. The decreasing phase is reversed
+    # inside each stage so equivalent grades align left-to-right.
+    unique_grades = sorted(float(x) for x in trace["stage_grade_percent"].dropna().unique())
+    diffs = [b - a for a, b in zip(unique_grades[:-1], unique_grades[1:]) if b > a]
+    step = min(diffs) if diffs else 1.0
+
+    def add_progress(frame: pd.DataFrame, reverse: bool) -> pd.DataFrame:
+        frame = frame.copy()
+        progress = pd.Series(np.nan, index=frame.index, dtype=float)
+        for stage_num, group in frame.groupby("stage_number", sort=False):
+            t = group["elapsed_time_s"]
+            lo, hi = float(t.min()), float(t.max())
+            p = pd.Series(0.0, index=group.index) if hi <= lo else (t - lo) / (hi - lo)
+            progress.loc[group.index] = 1.0 - p if reverse else p
+        frame["folded_grade_x"] = frame["stage_grade_percent"] + step * progress
+        return frame
+
+    inc = add_progress(inc, reverse=False)
+    dec = add_progress(dec, reverse=True)
     inc["Phase"] = "Increasing"
     dec["Phase"] = "Decreasing"
     out = pd.concat([inc, dec], ignore_index=True)
     out["Condition"] = condition if condition is not None else "Ride"
-    return out.sort_values(["Condition", "Phase", "folded_elapsed_s"]).reset_index(drop=True)
+    return out.sort_values(["Condition", "Phase", "folded_grade_x"]).reset_index(drop=True)
 
 
 def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
@@ -196,10 +286,10 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         return
     domain = padded_axis_domain(trace[variable])
     chart = alt.Chart(trace).mark_line().encode(
-        x=alt.X("folded_elapsed_s:Q", title="Folded elapsed time (s)"),
+        x=alt.X("folded_grade_x:Q", axis=_folded_grade_axis(trace)),
         y=alt.Y(f"{variable}:Q", title=label, scale=alt.Scale(domain=list(domain), zero=False, nice=False) if domain else alt.Scale(zero=False)),
         color=alt.Color("Phase:N", sort=["Increasing", "Decreasing"]),
-        tooltip=["Phase:N", alt.Tooltip("folded_elapsed_s:Q", format=".1f"), alt.Tooltip("stage_grade_percent:Q", title="Grade (%)", format=".1f"), alt.Tooltip(f"{variable}:Q", format=".3f")],
+        tooltip=["Phase:N", alt.Tooltip("stage_grade_percent:Q", title="Grade (%)", format=".1f"), alt.Tooltip(f"{variable}:Q", format=".3f")],
     ).properties(height=430)
     st.altair_chart(chart, width="stretch")
     diff = folded_difference_table(df, variable)
@@ -273,8 +363,13 @@ def single_mode() -> None:
     st.success(f"Analysis ready: {len(df):,} recorded samples")
     tabs = st.tabs(["Graph", "Bad vs happy gear", "Folded comparison", "Raw data"])
     with tabs[0]:
-        label = st.selectbox("Variable", list(CORE_OPTIONS), key="single_graph_var")
-        line_chart(df, label, CORE_OPTIONS[label])
+        c1, c2 = st.columns(2)
+        options = list(CORE_OPTIONS)
+        left_default = options.index("Cadence (rpm)") if "Cadence (rpm)" in options else 0
+        right_default = options.index("Power (W)") if "Power (W)" in options else min(1, len(options) - 1)
+        left_label = c1.selectbox("Left Y-axis variable", options, index=left_default, key="single_graph_left_var")
+        right_label = c2.selectbox("Right Y-axis variable", options, index=right_default, key="single_graph_right_var")
+        dual_line_chart(df, left_label, CORE_OPTIONS[left_label], right_label, CORE_OPTIONS[right_label])
     with tabs[1]:
         gear_window_section(df)
     with tabs[2]:
@@ -285,31 +380,77 @@ def single_mode() -> None:
         st.download_button("Download simplified processed CSV", export.to_csv(index=False).encode(), "cycling_fit_simple_analysis.csv", "text/csv")
 
 
-def compare_line_chart(analyses: dict[str, pd.DataFrame], label: str, variable: str, alignment: str) -> None:
-    frames = []
+def compare_dual_line_chart(
+    analyses: dict[str, pd.DataFrame],
+    left_label: str,
+    left_variable: str,
+    right_label: str,
+    right_variable: str,
+    alignment: str,
+) -> None:
+    left_frames = []
+    right_frames = []
     xcol = "elapsed_time_s"
     xtitle = "Elapsed time (s)"
     for condition, df in analyses.items():
         work = add_stage_progress(df) if alignment.startswith("Stage") else df.copy()
         if alignment.startswith("Stage"):
-            xcol = "stage_position"; xtitle = "Protocol position (stage-normalized)"
-        tmp = pd.DataFrame({"x": pd.to_numeric(work.get(xcol), errors="coerce"), "value": pd.to_numeric(work.get(variable), errors="coerce")}).dropna()
-        tmp["Condition"] = condition
-        frames.append(tmp)
-    long = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
-    if long.empty:
-        st.info("No usable comparison data."); return
-    domain = padded_axis_domain(long["value"])
-    chart = alt.Chart(long).mark_line().encode(
-        x=alt.X("x:Q", title=xtitle),
-        y=alt.Y("value:Q", title=label, scale=alt.Scale(domain=list(domain), zero=False, nice=False) if domain else alt.Scale(zero=False)),
-        color=alt.Color("Condition:N"),
-        tooltip=["Condition:N", alt.Tooltip("x:Q", format=".2f"), alt.Tooltip("value:Q", title=label, format=".3f")],
-    ).properties(height=460)
+            xcol = "stage_position"
+            xtitle = "Grade (%)"
+        base_x = pd.to_numeric(work.get(xcol), errors="coerce")
+        ltmp = pd.DataFrame({"x": base_x, "value": pd.to_numeric(work.get(left_variable), errors="coerce")}).dropna()
+        rtmp = pd.DataFrame({"x": base_x, "value": pd.to_numeric(work.get(right_variable), errors="coerce")}).dropna()
+        ltmp["Condition"] = condition
+        rtmp["Condition"] = condition
+        left_frames.append(ltmp)
+        right_frames.append(rtmp)
+
+    left_long = pd.concat(left_frames, ignore_index=True) if left_frames else pd.DataFrame()
+    right_long = pd.concat(right_frames, ignore_index=True) if right_frames else pd.DataFrame()
+    if left_long.empty and right_long.empty:
+        st.info("No usable comparison data.")
+        return
+
+    left_domain = padded_axis_domain(left_long["value"]) if not left_long.empty else None
+    right_domain = padded_axis_domain(right_long["value"]) if not right_long.empty else None
+    layers = []
+    if alignment.startswith("Stage"):
+        x_enc = alt.X(
+            "x:Q", axis=_grade_axis_for_protocol(),
+            scale=alt.Scale(domain=[0, len(STAGE_GRADES_PERCENT)]),
+        )
+    else:
+        x_enc = alt.X("x:Q", title=xtitle)
+    if not left_long.empty:
+        layers.append(
+            alt.Chart(left_long).mark_line(strokeWidth=2.0).encode(
+                x=x_enc,
+                y=alt.Y(
+                    "value:Q", title=left_label, axis=alt.Axis(orient="left"),
+                    scale=alt.Scale(domain=list(left_domain), zero=False, nice=False) if left_domain else alt.Scale(zero=False),
+                ),
+                color=alt.Color("Condition:N", title="Condition"),
+                tooltip=["Condition:N", alt.Tooltip("x:Q", format=".2f"), alt.Tooltip("value:Q", title=left_label, format=".3f")],
+            )
+        )
+    if not right_long.empty:
+        layers.append(
+            alt.Chart(right_long).mark_line(strokeWidth=2.0, strokeDash=[7, 4]).encode(
+                x=x_enc,
+                y=alt.Y(
+                    "value:Q", title=right_label, axis=alt.Axis(orient="right"),
+                    scale=alt.Scale(domain=list(right_domain), zero=False, nice=False) if right_domain else alt.Scale(zero=False),
+                ),
+                color=alt.Color("Condition:N", title="Condition"),
+                tooltip=["Condition:N", alt.Tooltip("x:Q", format=".2f"), alt.Tooltip("value:Q", title=right_label, format=".3f")],
+            )
+        )
     if alignment.startswith("Stage"):
         boundaries = pd.DataFrame({"x": np.arange(1, 13, dtype=float)})
-        chart = chart + alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.35).encode(x="x:Q")
+        layers.append(alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.30).encode(x="x:Q"))
+    chart = alt.layer(*layers).resolve_scale(y="independent").properties(height=460)
     st.altair_chart(chart, width="stretch")
+    st.caption(f"Solid lines / left axis: {left_label}. Dashed lines / right axis: {right_label}. Line color identifies the condition.")
 
 
 def compare_folded(analyses: dict[str, pd.DataFrame]) -> None:
@@ -323,7 +464,7 @@ def compare_folded(analyses: dict[str, pd.DataFrame]) -> None:
     long = pd.concat(frames, ignore_index=True)
     long["Series"] = long["Condition"].astype(str) + " | " + long["Phase"].astype(str)
     chart = alt.Chart(long).mark_line().encode(
-        x=alt.X("folded_elapsed_s:Q", title="Folded elapsed time (s)"),
+        x=alt.X("folded_grade_x:Q", axis=_folded_grade_axis(long)),
         y=alt.Y(f"{variable}:Q", title=label, scale=alt.Scale(zero=False)),
         color=alt.Color("Series:N"),
         tooltip=["Condition:N", "Phase:N", alt.Tooltip("stage_grade_percent:Q", title="Grade (%)", format=".1f"), alt.Tooltip(f"{variable}:Q", format=".3f")],
@@ -382,14 +523,27 @@ def compare_mode() -> None:
     st.success("Comparison ready: " + " vs ".join(analyses))
     tabs = st.tabs(["Compare traces", "Bad vs happy gear", "Folded comparison"])
     with tabs[0]:
-        c1, c2 = st.columns(2)
-        label = c1.selectbox("Variable", list(CORE_OPTIONS), key="multi_var")
-        alignment = c2.selectbox("Alignment", ["Stage aligned (0-100% within each stage)", "Elapsed time"], key="multi_align")
-        variable = CORE_OPTIONS[label]
-        compare_line_chart(analyses, label, variable, alignment)
-        stats = stage_statistics(analyses, variable)
-        if not stats.empty:
-            st.dataframe(stats, hide_index=True, width="stretch")
+        options = list(CORE_OPTIONS)
+        left_default = options.index("Cadence (rpm)") if "Cadence (rpm)" in options else 0
+        right_default = options.index("Power (W)") if "Power (W)" in options else min(1, len(options) - 1)
+        c1, c2, c3 = st.columns([2, 2, 2])
+        left_label = c1.selectbox("Left Y-axis variable", options, index=left_default, key="multi_left_var")
+        right_label = c2.selectbox("Right Y-axis variable", options, index=right_default, key="multi_right_var")
+        alignment = c3.selectbox("Alignment", ["Stage aligned (0-100% within each stage)", "Elapsed time"], key="multi_align")
+        left_variable = CORE_OPTIONS[left_label]
+        right_variable = CORE_OPTIONS[right_label]
+        compare_dual_line_chart(analyses, left_label, left_variable, right_label, right_variable, alignment)
+        s1, s2 = st.columns(2)
+        left_stats = stage_statistics(analyses, left_variable)
+        right_stats = stage_statistics(analyses, right_variable)
+        with s1:
+            st.markdown(f"**Stage statistics: {left_label}**")
+            if not left_stats.empty:
+                st.dataframe(left_stats, hide_index=True, width="stretch")
+        with s2:
+            st.markdown(f"**Stage statistics: {right_label}**")
+            if not right_stats.empty:
+                st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
         st.caption("Same 5-second definitions as the single-file view, summarized separately for each condition.")
         bh = compare_bad_happy(analyses, window_s=5.0)

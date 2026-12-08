@@ -25,3 +25,18 @@ This is a separate simplified build of Cycling FIT Lab. The full research applic
 - Candidate invariant/normalized-variable displays
 
 Default protocol pre-roll is 0.0 s. Default cassette is the editable straight block.
+## Dual-variable graph overlay
+- Main single-file graph now overlays two selected variables with independent left and right Y-axes.
+- Solid line uses the left Y-axis; dashed line uses the right Y-axis.
+- Multi-file trace comparison now supports the same two-variable overlay across conditions.
+- Stage statistics are shown separately for the two selected comparison variables.
+- Folded comparison remains single-variable for clarity.
+- No calculation formulas changed. Full simplified test suite: 80 passed.
+
+
+## Grade on graph X axes
+- Single-file main graph now uses protocol grade labels on the X axis while preserving within-stage sample order.
+- Stage-aligned multi-file graphs use the same 0 -> 6 -> 0 grade labels.
+- Folded graphs now show grade (%) on the X axis.
+- Dual-variable left/right Y-axis overlays are unchanged.
+- Full simplified regression suite: 80 tests passing.
