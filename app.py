@@ -210,7 +210,6 @@ def _single_dual_chart_spec(
     left_label: str,
     right_label: str,
     x_domain: tuple[float, float] | None = None,
-    brush_name: str | None = None,
     hover_name: str = "single_hover",
 ) -> alt.LayerChart:
     left_domain = padded_axis_domain(plot["left_value"])
@@ -239,6 +238,8 @@ def _single_dual_chart_spec(
         ),
     )
 
+    # Official Altair nearest-X pattern: transparent x-only points generate a
+    # Voronoi hit area, so the pointer does not need to touch either data line.
     hover = alt.selection_point(
         name=hover_name,
         nearest=True,
@@ -247,17 +248,15 @@ def _single_dual_chart_spec(
         empty=False,
         clear="pointerout",
     )
-    # Invisible X-only selectors create a full-height nearest-sample hover target.
-    # The cursor therefore does not need to touch either plotted line.
-    hover_selector = alt.Chart(plot).mark_point(opacity=0).encode(
-        x=base_x,
-    ).add_params(hover)
-    hover_rule = alt.Chart(plot).mark_rule(strokeWidth=1.5, opacity=0.58).encode(
-        x=base_x,
-    ).transform_filter(hover)
-    # A wider, nearly transparent rule keeps the tooltip easy to trigger while
-    # the visible guide remains a thin vertical line.
-    hover_hitbox = alt.Chart(plot).mark_rule(strokeWidth=18, opacity=0.001).encode(
+    selector = alt.Chart(plot).mark_point(opacity=0).encode(x=base_x).add_params(hover)
+    when_near = alt.when(hover)
+    left_points = left.mark_point(size=65).encode(
+        opacity=when_near.then(alt.value(1)).otherwise(alt.value(0))
+    )
+    right_points = right.mark_point(size=65, shape="diamond").encode(
+        opacity=when_near.then(alt.value(1)).otherwise(alt.value(0))
+    )
+    hover_rule = alt.Chart(plot).mark_rule(strokeWidth=1.5, opacity=0.7).encode(
         x=base_x,
         tooltip=[
             alt.Tooltip("elapsed_time_s:Q", title="Time (s)", format=".1f"),
@@ -268,29 +267,44 @@ def _single_dual_chart_spec(
         ],
     ).transform_filter(hover)
 
+    # Persistent in-chart readout tied to the same selected sample as the rule.
+    # This does not depend on the browser tooltip appearing.
+    readout_bg = alt.Chart(plot).mark_rect(
+        fill="white", stroke="#777777", opacity=0.92, cornerRadius=4
+    ).encode(
+        x=alt.value(8), x2=alt.value(700), y=alt.value(8), y2=alt.value(58)
+    ).transform_filter(hover)
+    readout_line1 = alt.Chart(plot).transform_calculate(
+        readout="'Time: ' + format(datum.elapsed_time_s, '.1f') + ' s   |   Grade: ' + format(datum.grade, '.1f') + '%   |   Stage: ' + format(datum.stage, '.0f')"
+    ).mark_text(align="left", baseline="top", fontSize=12).encode(
+        x=alt.value(16), y=alt.value(15), text="readout:N"
+    ).transform_filter(hover)
+    readout_line2 = alt.Chart(plot).transform_calculate(
+        readout="'" + left_label + ": ' + format(datum.left_value, '.3f') + '   |   " + right_label + ": ' + format(datum.right_value, '.3f')"
+    ).mark_text(align="left", baseline="top", fontSize=12, fontWeight="bold").encode(
+        x=alt.value(16), y=alt.value(36), text="readout:N"
+    ).transform_filter(hover)
+
     boundaries = pd.DataFrame({"protocol_x": np.arange(1, len(STAGE_GRADES_PERCENT), dtype=float)})
     rules = alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.28).encode(x=base_x)
-    chart = alt.layer(
-        left, right, rules, hover_selector, hover_rule, hover_hitbox
+    return alt.layer(
+        left, right, rules, selector, left_points, right_points,
+        hover_rule, readout_bg, readout_line1, readout_line2,
     ).resolve_scale(y="independent").properties(height=460)
-    if brush_name:
-        brush = alt.selection_interval(name=brush_name, encodings=["x"], clear="dblclick")
-        chart = chart.add_params(brush)
-    return chart
-
 
 def _render_single_section_summary(
     df: pd.DataFrame,
-    x_range: tuple[float, float],
+    time_range: tuple[float, float],
     left_label: str,
     left_variable: str,
     right_label: str,
     right_variable: str,
 ) -> None:
-    x_values = _protocol_x(df)
-    subset = selected_section(df, x_values, x_range)
+    elapsed = pd.to_numeric(df.get("elapsed_time_s"), errors="coerce")
+    subset = selected_section(df, elapsed, time_range)
+    subset = subset.loc[pd.to_numeric(subset.get("stage_number"), errors="coerce").notna()].copy()
     if subset.empty:
-        st.info("No recorded samples fall inside that selected section.")
+        st.info("No protocol samples fall inside that selected section.")
         return
 
     meta = section_metadata(subset)
@@ -324,19 +338,25 @@ def _render_single_section_summary(
     )
 
     st.markdown("#### Selected section (zoomed)")
-    zoom_plot = _single_plot_frame(df, left_variable, right_variable)
-    zoom_plot = zoom_plot.loc[zoom_plot["protocol_x"].between(x_range[0], x_range[1], inclusive="both")]
+    zoom_plot = _single_plot_frame(subset, left_variable, right_variable)
+    if zoom_plot.empty:
+        return
+    lo = float(zoom_plot["protocol_x"].min())
+    hi = float(zoom_plot["protocol_x"].max())
+    if not np.isfinite(lo) or not np.isfinite(hi):
+        return
+    if np.isclose(lo, hi):
+        lo -= 0.02
+        hi += 0.02
     zoom_chart = _single_dual_chart_spec(
         zoom_plot,
         left_label,
         right_label,
-        x_domain=x_range,
-        brush_name=None,
+        x_domain=(lo, hi),
         hover_name="single_zoom_hover",
     )
     st.altair_chart(zoom_chart, width="stretch", key=f"single_zoom_{left_variable}_{right_variable}")
-    st.caption("Move the cursor anywhere horizontally across the zoomed graph. A vertical guide snaps to the nearest sample and the tooltip shows time, grade, and both plotted values.")
-
+    st.caption("Move the cursor anywhere horizontally across the zoomed graph. The vertical guide and readout box use the nearest recorded sample.")
 
 def dual_line_chart(
     df: pd.DataFrame,
@@ -346,36 +366,54 @@ def dual_line_chart(
     right_variable: str,
 ) -> None:
     plot = _single_plot_frame(df, left_variable, right_variable)
-    if plot[["left_value", "right_value"]].notna().sum().sum() == 0:
+    if plot.empty or plot[["left_value", "right_value"]].notna().sum().sum() == 0:
         st.info("No usable data are available for these variables.")
         return
 
-    brush_name = "single_section_window"
     chart = _single_dual_chart_spec(
         plot,
         left_label,
         right_label,
-        brush_name=brush_name,
         hover_name="single_overview_hover",
     )
-    event = st.altair_chart(
+    st.altair_chart(
         chart,
         width="stretch",
         key=f"single_overview_{left_variable}_{right_variable}",
-        on_select="rerun",
-        selection_mode=[brush_name],
     )
     st.caption(
-        f"Move the cursor anywhere horizontally across the graph. A vertical guide snaps to the nearest sample and shows time, grade, {left_label}, and {right_label}. "
-        "Drag horizontally to select a section; its averages and a zoomed graph appear below. Double-click the graph to clear the selection. "
+        f"Move the cursor anywhere horizontally across the graph. The vertical guide snaps to the nearest sample and the readout box shows time, grade, stage, {left_label}, and {right_label}. "
         f"Solid line / left axis: {left_label}. Dashed line / right axis: {right_label}."
     )
 
-    x_range = _selection_x_range(event, brush_name, "protocol_x")
-    if x_range is not None:
-        _render_single_section_summary(df, x_range, left_label, left_variable, right_label, right_variable)
-    else:
-        st.info("Drag horizontally across the graph to zoom into a section and calculate its average values.")
+    st.markdown("#### Select a section for averages")
+    valid_time = pd.to_numeric(plot["elapsed_time_s"], errors="coerce").dropna()
+    if valid_time.empty:
+        return
+    t_min = float(valid_time.min())
+    t_max = float(valid_time.max())
+    diffs = np.diff(np.sort(valid_time.unique()))
+    diffs = diffs[np.isfinite(diffs) & (diffs > 0)]
+    step = float(np.median(diffs)) if len(diffs) else 1.0
+    step = min(max(step, 0.1), 5.0)
+    st.caption("Drag either handle to cut the trial to the exact time window you want. The averages and zoomed graph update immediately.")
+    time_range = st.slider(
+        "Selected time range (s)",
+        min_value=t_min,
+        max_value=t_max,
+        value=(t_min, t_max),
+        step=step,
+        format="%.1f",
+        key=f"single_section_slider_{left_variable}_{right_variable}",
+    )
+    _render_single_section_summary(
+        df,
+        (float(time_range[0]), float(time_range[1])),
+        left_label,
+        left_variable,
+        right_label,
+        right_variable,
+    )
 
 def folded_trace(data: pd.DataFrame, variable: str, condition: str | None = None) -> pd.DataFrame:
     required = {"elapsed_time_s", "stage_number", "stage_grade_percent", variable}
@@ -447,30 +485,49 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     st.subheader("5-second sad gear vs happy gear")
     st.caption(
         "Sad gear = the 5.0 s immediately before each confirmed gear shift. Happy gear = the 5.0 s immediately before each grade change. "
-        "Each event is averaged first, then the event-level means are summarized."
+        "Each event is averaged first, then the event-level means are summarized. Results are split into increasing grade, decreasing grade, and the whole trial."
     )
-    summary = bad_happy_summary(df, window_s=5.0)
-    st.dataframe(summary, hide_index=True, width="stretch", column_config={
-        "Sad gear mean": st.column_config.NumberColumn(format="%.3f"),
-        "Sad gear SD": st.column_config.NumberColumn(format="%.3f"),
-        "Happy gear mean": st.column_config.NumberColumn(format="%.3f"),
-        "Happy gear SD": st.column_config.NumberColumn(format="%.3f"),
-        "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
-    })
-    bad = bad_gear_windows(df, window_s=5.0)
-    happy = happy_gear_windows(df, window_s=5.0)
-    c1, c2 = st.columns(2)
-    with c1:
-        with st.expander(f"Sad gear events ({len(bad)})", expanded=False):
-            st.dataframe(bad, hide_index=True, width="stretch")
-            if not bad.empty:
-                st.download_button("Download sad gear windows", bad.to_csv(index=False).encode(), "sad_gear_5s_windows.csv", "text/csv", key=f"{key_prefix}_bad_dl")
-    with c2:
-        with st.expander(f"Happy gear events ({len(happy)})", expanded=False):
-            st.dataframe(happy, hide_index=True, width="stretch")
-            if not happy.empty:
-                st.download_button("Download happy gear windows", happy.to_csv(index=False).encode(), "happy_gear_5s_windows.csv", "text/csv", key=f"{key_prefix}_happy_dl")
-
+    scopes = [
+        ("Increasing grade", "Increasing", "increasing"),
+        ("Decreasing grade", "Decreasing", "decreasing"),
+        ("Whole trial", "Whole trial", "whole"),
+    ]
+    scope_tabs = st.tabs([label for label, _scope, _slug in scopes])
+    for tab, (label, scope, slug) in zip(scope_tabs, scopes):
+        with tab:
+            summary = bad_happy_summary(df, window_s=5.0, scope=scope)
+            st.dataframe(summary, hide_index=True, width="stretch", column_config={
+                "Sad gear mean": st.column_config.NumberColumn(format="%.3f"),
+                "Sad gear SD": st.column_config.NumberColumn(format="%.3f"),
+                "Happy gear mean": st.column_config.NumberColumn(format="%.3f"),
+                "Happy gear SD": st.column_config.NumberColumn(format="%.3f"),
+                "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
+            })
+            sad = bad_gear_windows(df, window_s=5.0, scope=scope)
+            happy = happy_gear_windows(df, window_s=5.0, scope=scope)
+            c1, c2 = st.columns(2)
+            with c1:
+                with st.expander(f"Sad gear events ({len(sad)})", expanded=False):
+                    st.dataframe(sad, hide_index=True, width="stretch")
+                    if not sad.empty:
+                        st.download_button(
+                            "Download sad gear windows",
+                            sad.to_csv(index=False).encode(),
+                            f"sad_gear_5s_windows_{slug}.csv",
+                            "text/csv",
+                            key=f"{key_prefix}_sad_{slug}_dl",
+                        )
+            with c2:
+                with st.expander(f"Happy gear events ({len(happy)})", expanded=False):
+                    st.dataframe(happy, hide_index=True, width="stretch")
+                    if not happy.empty:
+                        st.download_button(
+                            "Download happy gear windows",
+                            happy.to_csv(index=False).encode(),
+                            f"happy_gear_5s_windows_{slug}.csv",
+                            "text/csv",
+                            key=f"{key_prefix}_happy_{slug}_dl",
+                        )
 
 def raw_export(df: pd.DataFrame) -> pd.DataFrame:
     cols = [c for c in DISPLAY_COLUMNS if c in df.columns]
@@ -553,7 +610,6 @@ def _compare_chart_spec(
     right_label: str,
     alignment: str,
     x_domain: tuple[float, float] | None = None,
-    brush_name: str | None = None,
     hover_name: str = "multi_hover",
 ) -> alt.LayerChart:
     left_domain = padded_axis_domain(plot["left_value"])
@@ -595,19 +651,10 @@ def _compare_chart_spec(
         empty=False,
         clear="pointerout",
     )
-    selector = alt.Chart(plot.dropna(subset=["left_value"])).mark_point(opacity=0).encode(
-        x=x_enc,
-        y=alt.Y(
-            "left_value:Q",
-            axis=None,
-            scale=alt.Scale(domain=list(left_domain), zero=False, nice=False) if left_domain else alt.Scale(zero=False),
-        ),
-        detail="Condition:N",
+    selector = alt.Chart(plot).mark_point(opacity=0).encode(
+        x=x_enc, detail="Condition:N"
     ).add_params(hover)
-    hover_rule = alt.Chart(plot).mark_rule(strokeWidth=1.5, opacity=0.58).encode(
-        x=x_enc,
-    ).transform_filter(hover)
-    hover_hitbox = alt.Chart(plot).mark_rule(strokeWidth=18, opacity=0.001).encode(
+    hover_rule = alt.Chart(plot).mark_rule(strokeWidth=1.5, opacity=0.7).encode(
         x=x_enc,
         tooltip=[
             alt.Tooltip("Condition:N", title="Condition"),
@@ -617,17 +664,28 @@ def _compare_chart_spec(
             alt.Tooltip("right_value:Q", title=right_label, format=".3f"),
         ],
     ).transform_filter(hover)
+    readout_bg = alt.Chart(plot).mark_rect(
+        fill="white", stroke="#777777", opacity=0.92, cornerRadius=4
+    ).encode(
+        x=alt.value(8), x2=alt.value(720), y=alt.value(8), y2=alt.value(58)
+    ).transform_filter(hover)
+    readout_line1 = alt.Chart(plot).transform_calculate(
+        readout="'Condition: ' + datum.Condition + '   |   Time: ' + format(datum.elapsed_time_s, '.1f') + ' s   |   Grade: ' + format(datum.grade, '.1f') + '%'"
+    ).mark_text(align="left", baseline="top", fontSize=12).encode(
+        x=alt.value(16), y=alt.value(15), text="readout:N"
+    ).transform_filter(hover)
+    readout_line2 = alt.Chart(plot).transform_calculate(
+        readout="'" + left_label + ": ' + format(datum.left_value, '.3f') + '   |   " + right_label + ": ' + format(datum.right_value, '.3f')"
+    ).mark_text(align="left", baseline="top", fontSize=12, fontWeight="bold").encode(
+        x=alt.value(16), y=alt.value(36), text="readout:N"
+    ).transform_filter(hover)
 
     layers: list[alt.Chart | alt.LayerChart] = [left, right]
     if alignment.startswith("Stage"):
         boundaries = pd.DataFrame({"x": np.arange(1, len(STAGE_GRADES_PERCENT), dtype=float)})
         layers.append(alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.28).encode(x=x_enc))
-    layers.extend([selector, hover_rule, hover_hitbox])
-    chart = alt.layer(*layers).resolve_scale(y="independent").properties(height=460)
-    if brush_name:
-        chart = chart.add_params(alt.selection_interval(name=brush_name, encodings=["x"], clear="dblclick"))
-    return chart
-
+    layers.extend([selector, hover_rule, readout_bg, readout_line1, readout_line2])
+    return alt.layer(*layers).resolve_scale(y="independent").properties(height=460)
 
 def _compare_selected_summaries(
     analyses: dict[str, pd.DataFrame],
@@ -671,32 +729,48 @@ def compare_dual_line_chart(
         st.info("No usable comparison data.")
         return
 
-    brush_name = "multi_section_window"
     chart = _compare_chart_spec(
         plot,
         left_label,
         right_label,
         alignment,
-        brush_name=brush_name,
         hover_name="multi_overview_hover",
     )
-    event = st.altair_chart(
+    st.altair_chart(
         chart,
         width="stretch",
         key=f"multi_overview_{alignment}_{left_variable}_{right_variable}",
-        on_select="rerun",
-        selection_mode=[brush_name],
     )
     st.caption(
-        f"Move the cursor anywhere across the graph. A vertical guide snaps to the nearest sample and shows condition, time, grade, {left_label}, and {right_label}. "
-        "Drag horizontally to select a section and calculate averages for every condition. Double-click to clear. "
+        f"Move the cursor horizontally across the graph. The vertical guide snaps to the nearest sample and the readout shows condition, time, grade, {left_label}, and {right_label}. "
         f"Solid lines / left axis: {left_label}. Dashed lines / right axis: {right_label}."
     )
 
-    x_range = _selection_x_range(event, brush_name, "x")
-    if x_range is None:
-        st.info("Drag horizontally across the comparison graph to zoom into a section and compare average values.")
+    st.markdown("#### Select a comparison section for averages")
+    xvals = pd.to_numeric(plot["x"], errors="coerce").dropna()
+    if xvals.empty:
         return
+    x_min, x_max = float(xvals.min()), float(xvals.max())
+    if alignment.startswith("Stage"):
+        step = 0.05
+        slider_label = "Selected protocol section"
+        st.caption("The graph still labels the X axis by grade. Use these handles to cut the same stage-aligned section across all files.")
+    else:
+        diffs = np.diff(np.sort(xvals.unique()))
+        diffs = diffs[np.isfinite(diffs) & (diffs > 0)]
+        step = float(np.median(diffs)) if len(diffs) else 1.0
+        step = min(max(step, 0.1), 5.0)
+        slider_label = "Selected time range (s)"
+    x_range = st.slider(
+        slider_label,
+        min_value=x_min,
+        max_value=x_max,
+        value=(x_min, x_max),
+        step=float(step),
+        format="%.2f" if alignment.startswith("Stage") else "%.1f",
+        key=f"multi_section_slider_{alignment}_{left_variable}_{right_variable}",
+    )
+    x_range = (float(x_range[0]), float(x_range[1]))
 
     meta, summary = _compare_selected_summaries(analyses, alignment, x_range)
     st.markdown("#### Selected section by condition")
@@ -717,13 +791,15 @@ def compare_dual_line_chart(
 
     st.markdown("#### Selected section (zoomed)")
     zoom_plot = plot.loc[plot["x"].between(x_range[0], x_range[1], inclusive="both")].copy()
+    if zoom_plot.empty:
+        st.info("No samples fall inside this selected comparison section.")
+        return
     zoom_chart = _compare_chart_spec(
         zoom_plot,
         left_label,
         right_label,
         alignment,
         x_domain=x_range,
-        brush_name=None,
         hover_name="multi_zoom_hover",
     )
     st.altair_chart(zoom_chart, width="stretch", key=f"multi_zoom_{alignment}_{left_variable}_{right_variable}")
@@ -820,11 +896,25 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Same 5-second definitions as the single-file view, summarized separately for each condition.")
-        bh = compare_bad_happy(analyses, window_s=5.0)
-        st.dataframe(bh, hide_index=True, width="stretch")
-        if not bh.empty:
-            st.download_button("Download multi-file bad/happy summary", bh.to_csv(index=False).encode(), "multi_file_bad_happy.csv", "text/csv")
+        st.caption("Same 5-second definitions as the single-file view, split into increasing grade, decreasing grade, and the whole trial for each condition.")
+        scopes = [
+            ("Increasing grade", "Increasing", "increasing"),
+            ("Decreasing grade", "Decreasing", "decreasing"),
+            ("Whole trial", "Whole trial", "whole"),
+        ]
+        scope_tabs = st.tabs([label for label, _scope, _slug in scopes])
+        for scope_tab, (label, scope, slug) in zip(scope_tabs, scopes):
+            with scope_tab:
+                bh = compare_bad_happy(analyses, window_s=5.0, scope=scope)
+                st.dataframe(bh, hide_index=True, width="stretch")
+                if not bh.empty:
+                    st.download_button(
+                        "Download multi-file sad/happy summary",
+                        bh.to_csv(index=False).encode(),
+                        f"multi_file_sad_happy_{slug}.csv",
+                        "text/csv",
+                        key=f"multi_sad_happy_{slug}_dl",
+                    )
     with tabs[2]:
         compare_folded(analyses)
 

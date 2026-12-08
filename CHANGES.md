@@ -60,3 +60,13 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - The tooltip is tied to the sample selected by the vertical guide and reports time, grade, stage/condition, and both plotted variable values.
 - Applied to both overview and zoomed dual-variable graphs, including multi-file comparison.
 
+## Reliable cursor readout, section averages, and phase-specific Sad/Happy gear
+- Reworked the cursor interaction to use Altair's nearest-X selection pattern without competing chart-selection reruns.
+- Added a visible in-chart readout box tied to the vertical guide, showing time, grade, stage/condition, and both plotted variables.
+- Replaced the conflicting chart-drag section selection with a reliable range slider directly below the graph.
+- The selected range drives the zoomed graph plus mean, SD, min, max, and valid sample count for all core variables.
+- Multi-file comparison uses the same range-based section workflow.
+- Sad gear and Happy gear analyses are now available separately for Increasing grade, Decreasing grade, and Whole trial.
+- User-visible wording remains Sad gear throughout.
+- Full simplified regression suite: 85 tests passing.
+
