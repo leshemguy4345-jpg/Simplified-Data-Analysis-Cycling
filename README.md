@@ -64,3 +64,10 @@ The main graph can overlay two selected variables at once using independent left
 
 ### Graph X axis
 The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 -> 0%) while preserving the point-by-point order within each stage. Stage-aligned multi-file and folded graphs also show grade (%) on the X axis.
+
+### Interactive inspection and section averages
+- Move the cursor anywhere horizontally across the main graph. A vertical guide snaps to the nearest recorded sample, and the tooltip shows elapsed time, grade, stage, and both selected variable values together. The cursor does not need to touch a plotted line.
+- Drag horizontally across the graph to select a section. The app calculates mean, SD, minimum, maximum, and valid sample count for all nine core variables in that selected section.
+- A second graph automatically displays the selected section zoomed in, with the same hover readout.
+- The multi-file comparison supports the same horizontal section selection, with averages summarized separately for each condition.
+- Double-click the overview graph to clear the selected section.

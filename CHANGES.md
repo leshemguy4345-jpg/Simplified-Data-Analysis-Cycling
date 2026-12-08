@@ -40,3 +40,23 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Folded graphs now show grade (%) on the X axis.
 - Dual-variable left/right Y-axis overlays are unchanged.
 - Full simplified regression suite: 80 tests passing.
+
+## Interactive cursor and section zoom
+- Added nearest-sample hover readout to the single-file graph with time, grade, stage, and both selected variable values.
+- Added horizontal drag selection for a section of the graph.
+- Selected sections now report mean, SD, min, max, and valid sample count for every core variable.
+- Added an automatically zoomed graph of the selected section with the same hover readout.
+- Added the same section-selection and condition-specific averages to multi-file comparison.
+- Folded graph tooltips now also include elapsed time.
+- Full simplified regression suite: 83 tests passing.
+
+## Sad gear terminology fix
+- Renamed the remaining `Bad vs happy gear` tabs to `Sad vs happy gear` in both single-file and multi-file views.
+- Updated all user-visible bad-gear wording in the latest interactive build while preserving the hover tooltip, range selection, zoomed graph, and section statistics.
+
+## Cursor-follow vertical guide
+- Added a vertical guide that snaps to the nearest recorded sample as the cursor moves horizontally across the graph.
+- The cursor no longer needs to touch a plotted trace to inspect the data.
+- The tooltip is tied to the sample selected by the vertical guide and reports time, grade, stage/condition, and both plotted variable values.
+- Applied to both overview and zoomed dual-variable graphs, including multi-file comparison.
+
