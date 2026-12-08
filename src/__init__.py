@@ -1,0 +1,1 @@
+"""Cycling FIT analysis package."""

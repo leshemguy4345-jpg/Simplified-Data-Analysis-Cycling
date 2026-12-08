@@ -1,2 +1,59 @@
-# Simplified-Data-Analysis-Cycling
-Simplified Data Analysis Cycling
+# Cycling FIT Lab Simple
+
+A simplified Streamlit version of Cycling FIT Lab focused on core cycling biomechanics and gearing.
+
+## Included variables
+
+- Cadence (rpm)
+- Power (W)
+- Crank torque (N*m)
+- Effective tangential pedal force (N)
+- Pedal path velocity (m/s)
+- Cyclic velocity (m/s^2)
+- Matched gear ratio
+- Calculated gear ratio
+- Speed (km/h)
+
+## Included analyses
+
+- Single FIT-file analysis
+- Compare 2-3 FIT files
+- Stage-aligned or elapsed-time file comparison
+- Folded increasing vs decreasing grade comparison
+- 5-second **Bad gear** windows: mean of each variable during the 5 s immediately before every confirmed gear shift
+- 5-second **Happy gear** windows: mean of each variable during the 5 s immediately before every protocol grade change
+- Event-level and summary CSV downloads
+
+The event windows are averaged event-by-event first. Summary means and SDs are then calculated across those event-level window means.
+
+## Protocol defaults
+
+- 13 stages x 60 s
+- 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 5 -> 4 -> 3 -> 2 -> 1 -> 0%
+- 0 s recorded before protocol start by default
+- FIT-grade boundary refinement on by default
+
+## Default drivetrain
+
+- Straight-block cassette, 16T through 28T
+- 3x chainrings: 28 / 41 / 57
+- Wheel circumference: 2075 mm
+
+## Deliberately omitted from the UI
+
+- Shift-predictor AUC/transfer analyses
+- Wheel-size simulation
+- Normalized torque / torque impulse
+- Local/phase cadence-error candidate variables
+
+These omitted variables may still be computed internally by the preserved calculation pipeline, but they are not shown or exported by this simplified app.
+
+## Run locally
+
+```bash
+bash run_mac_linux.sh
+```
+
+## Deploy
+
+Deploy `app.py` with Streamlit Community Cloud, using the repository root as the working directory.
