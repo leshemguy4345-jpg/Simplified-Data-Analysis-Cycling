@@ -68,7 +68,7 @@ The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 ->
 
 ### Interactive inspection and section averages
 - Move the cursor anywhere horizontally across the main graph. A vertical guide snaps to the nearest recorded sample.
-- A visible readout box inside the chart shows elapsed time, grade, stage/condition, and both selected variable values at the vertical guide. The cursor does not need to touch a plotted line.
+- A readout box inside the chart is always visible. It starts on the first valid sample, updates to the nearest sample as the cursor moves horizontally, and keeps the last inspected sample visible when the cursor leaves the chart. It shows elapsed time, grade, stage/condition, and both selected variable values.
 - Use the range slider directly below the graph to cut the trial to a time section. This avoids conflicts between hover inspection and drag-selection interactions.
 - The app immediately recalculates mean, SD, minimum, maximum, and valid sample count for all nine core variables in the selected section.
 - A second graph automatically displays the selected section zoomed in, with the same vertical guide and readout.

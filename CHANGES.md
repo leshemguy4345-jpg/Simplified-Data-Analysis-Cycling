@@ -1,3 +1,9 @@
+
+## Persistent cursor readout
+- The graph readout box is now visible continuously rather than appearing only during hover.
+- It initializes with the first valid sample, updates with the vertical cursor guide, and retains the last inspected sample when the pointer leaves the chart.
+- Applied to single-file, zoomed-section, and multi-file graphs.
+
 # Simplified version
 
 This is a separate simplified build of Cycling FIT Lab. The full research application remains unchanged.

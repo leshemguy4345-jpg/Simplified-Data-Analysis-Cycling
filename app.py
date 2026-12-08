@@ -240,13 +240,15 @@ def _single_dual_chart_spec(
 
     # Official Altair nearest-X pattern: transparent x-only points generate a
     # Voronoi hit area, so the pointer does not need to touch either data line.
+    first_hover_row = plot.dropna(subset=["protocol_x"]).iloc[0]
     hover = alt.selection_point(
         name=hover_name,
         nearest=True,
         on="pointerover",
         fields=["protocol_x"],
+        value=[{"protocol_x": float(first_hover_row["protocol_x"])}],
         empty=False,
-        clear="pointerout",
+        clear=False,
     )
     selector = alt.Chart(plot).mark_point(opacity=0).encode(x=base_x).add_params(hover)
     when_near = alt.when(hover)
@@ -269,11 +271,11 @@ def _single_dual_chart_spec(
 
     # Persistent in-chart readout tied to the same selected sample as the rule.
     # This does not depend on the browser tooltip appearing.
-    readout_bg = alt.Chart(plot).mark_rect(
+    readout_bg = alt.Chart(pd.DataFrame({"readout_bg": [1]})).mark_rect(
         fill="white", stroke="#777777", opacity=0.92, cornerRadius=4
     ).encode(
         x=alt.value(8), x2=alt.value(700), y=alt.value(8), y2=alt.value(58)
-    ).transform_filter(hover)
+    )
     readout_line1 = alt.Chart(plot).transform_calculate(
         readout="'Time: ' + format(datum.elapsed_time_s, '.1f') + ' s   |   Grade: ' + format(datum.grade, '.1f') + '%   |   Stage: ' + format(datum.stage, '.0f')"
     ).mark_text(align="left", baseline="top", fontSize=12).encode(
@@ -356,7 +358,7 @@ def _render_single_section_summary(
         hover_name="single_zoom_hover",
     )
     st.altair_chart(zoom_chart, width="stretch", key=f"single_zoom_{left_variable}_{right_variable}")
-    st.caption("Move the cursor anywhere horizontally across the zoomed graph. The vertical guide and readout box use the nearest recorded sample.")
+    st.caption("The readout box is always visible. Move the cursor horizontally across the zoomed graph to update the vertical guide and values; when the cursor leaves, the last inspected sample remains displayed.")
 
 def dual_line_chart(
     df: pd.DataFrame,
@@ -382,7 +384,7 @@ def dual_line_chart(
         key=f"single_overview_{left_variable}_{right_variable}",
     )
     st.caption(
-        f"Move the cursor anywhere horizontally across the graph. The vertical guide snaps to the nearest sample and the readout box shows time, grade, stage, {left_label}, and {right_label}. "
+        f"The readout box is always visible. Move the cursor horizontally across the graph to update the vertical guide and the time, grade, stage, {left_label}, and {right_label}; the last inspected sample remains displayed when the cursor leaves. "
         f"Solid line / left axis: {left_label}. Dashed line / right axis: {right_label}."
     )
 
@@ -643,13 +645,18 @@ def _compare_chart_spec(
         color=alt.Color("Condition:N", title="Condition"),
     )
 
+    first_hover_row = plot.dropna(subset=["x", "Condition"]).iloc[0]
     hover = alt.selection_point(
         name=hover_name,
         nearest=True,
         on="pointerover",
         fields=["x", "Condition"],
+        value=[{
+            "x": float(first_hover_row["x"]),
+            "Condition": str(first_hover_row["Condition"]),
+        }],
         empty=False,
-        clear="pointerout",
+        clear=False,
     )
     selector = alt.Chart(plot).mark_point(opacity=0).encode(
         x=x_enc, detail="Condition:N"
@@ -664,11 +671,11 @@ def _compare_chart_spec(
             alt.Tooltip("right_value:Q", title=right_label, format=".3f"),
         ],
     ).transform_filter(hover)
-    readout_bg = alt.Chart(plot).mark_rect(
+    readout_bg = alt.Chart(pd.DataFrame({"readout_bg": [1]})).mark_rect(
         fill="white", stroke="#777777", opacity=0.92, cornerRadius=4
     ).encode(
         x=alt.value(8), x2=alt.value(720), y=alt.value(8), y2=alt.value(58)
-    ).transform_filter(hover)
+    )
     readout_line1 = alt.Chart(plot).transform_calculate(
         readout="'Condition: ' + datum.Condition + '   |   Time: ' + format(datum.elapsed_time_s, '.1f') + ' s   |   Grade: ' + format(datum.grade, '.1f') + '%'"
     ).mark_text(align="left", baseline="top", fontSize=12).encode(
@@ -742,7 +749,7 @@ def compare_dual_line_chart(
         key=f"multi_overview_{alignment}_{left_variable}_{right_variable}",
     )
     st.caption(
-        f"Move the cursor horizontally across the graph. The vertical guide snaps to the nearest sample and the readout shows condition, time, grade, {left_label}, and {right_label}. "
+        f"The readout box is always visible. Move the cursor horizontally across the graph to update the vertical guide and condition, time, grade, {left_label}, and {right_label}; the last inspected sample remains displayed when the cursor leaves. "
         f"Solid lines / left axis: {left_label}. Dashed lines / right axis: {right_label}."
     )
 
