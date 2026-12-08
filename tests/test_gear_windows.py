@@ -53,7 +53,7 @@ def test_happy_gear_windows_use_five_seconds_before_each_grade_change():
 
 def test_summary_averages_event_level_window_means():
     s = bad_happy_summary(_df(), window_s=5.0).set_index("Variable")
-    assert np.isclose(s.loc["Cadence", "Bad gear mean"], 92.0)
+    assert np.isclose(s.loc["Cadence", "Sad gear mean"], 92.0)
     # happy windows: 87 and 97 -> mean 92
     assert np.isclose(s.loc["Cadence", "Happy gear mean"], 92.0)
     assert s.loc["Cadence", "Happy gear windows"] == 2
