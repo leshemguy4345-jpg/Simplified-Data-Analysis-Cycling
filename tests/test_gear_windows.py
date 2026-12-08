@@ -57,3 +57,69 @@ def test_summary_averages_event_level_window_means():
     # happy windows: 87 and 97 -> mean 92
     assert np.isclose(s.loc["Cadence", "Happy gear mean"], 92.0)
     assert s.loc["Cadence", "Happy gear windows"] == 2
+
+
+def _phase_df():
+    n = 50
+    t = np.arange(n, dtype=float)
+    stage = np.repeat([1, 2, 3, 4, 5], 10)
+    grade = np.repeat([0.0, 1.0, 2.0, 1.0, 0.0], 10)
+    phase = np.where(stage <= 3, "Increasing", "Decreasing")
+    df = pd.DataFrame({
+        "elapsed_time_s": t,
+        "stage_number": stage,
+        "stage_grade_percent": grade,
+        "grade_phase": phase,
+        "gear_shift": [False] * n,
+        "shift_time_s": [np.nan] * n,
+        "gear_shift_direction": [pd.NA] * n,
+        "gear_from": [pd.NA] * n,
+        "gear_to": [pd.NA] * n,
+        "cadence": 80 + t,
+        "power": 150 + 2 * t,
+        "crank_torque_Nm": 20 + 0.5 * t,
+        "effective_tangential_force_N": 100 + t,
+        "pedal_path_velocity_m_s": 1 + 0.01 * t,
+        "cyclic_velocity_m_s2": 1.5 + 0.02 * t,
+        "matched_gear_ratio": 2 + 0.01 * t,
+        "calculated_gear_ratio": 2.1 + 0.01 * t,
+        "speed_kmh": 30 + 0.2 * t,
+    })
+    for idx, direction in [(15, "Easier"), (35, "Harder")]:
+        df.loc[idx, "gear_shift"] = True
+        df.loc[idx, "shift_time_s"] = float(idx)
+        df.loc[idx, "gear_shift_direction"] = direction
+        df.loc[idx, "gear_from"] = "41 x 20"
+        df.loc[idx, "gear_to"] = "41 x 21"
+    return df
+
+
+def test_sad_and_happy_windows_split_by_grade_phase_and_keep_whole_trial():
+    df = _phase_df()
+    sad_inc = bad_gear_windows(df, scope="Increasing")
+    sad_dec = bad_gear_windows(df, scope="Decreasing")
+    sad_all = bad_gear_windows(df, scope="Whole trial")
+    assert len(sad_inc) == 1
+    assert len(sad_dec) == 1
+    assert len(sad_all) == 2
+    assert sad_inc.iloc[0]["Phase"] == "Increasing"
+    assert sad_dec.iloc[0]["Phase"] == "Decreasing"
+
+    happy_inc = happy_gear_windows(df, scope="Increasing")
+    happy_dec = happy_gear_windows(df, scope="Decreasing")
+    happy_all = happy_gear_windows(df, scope="Whole trial")
+    assert len(happy_inc) == 2
+    assert len(happy_dec) == 2
+    assert len(happy_all) == 4
+    assert happy_inc["Phase"].eq("Increasing").all()
+    assert happy_dec["Phase"].eq("Decreasing").all()
+
+
+def test_phase_specific_summary_uses_only_events_from_that_phase():
+    df = _phase_df()
+    inc = bad_happy_summary(df, scope="Increasing").set_index("Variable")
+    dec = bad_happy_summary(df, scope="Decreasing").set_index("Variable")
+    assert inc.loc["Cadence", "Sad gear windows"] == 1
+    assert inc.loc["Cadence", "Happy gear windows"] == 2
+    assert dec.loc["Cadence", "Sad gear windows"] == 1
+    assert dec.loc["Cadence", "Happy gear windows"] == 2
