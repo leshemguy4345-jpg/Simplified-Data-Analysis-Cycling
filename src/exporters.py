@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from src.multifile import add_stage_progress
+from src.plot_utils import padded_axis_domain
 
 
 BASE_EXPORT_COLUMNS = {
@@ -15,6 +16,13 @@ BASE_EXPORT_COLUMNS = {
     "stage_number": "Stage",
     "grade_phase": "Grade phase",
 }
+
+# Vega-Lite / Altair default categorical colors. Using the same palette makes
+# multi-file Excel exports visually track the website comparison graph.
+_ALTAIR_COLORS = [
+    "#4C78A8", "#F58518", "#E45756", "#72B7B2", "#54A24B",
+    "#EECA3B", "#B279A2", "#FF9DA6", "#9D755D", "#BAB0AC",
+]
 
 
 def _protocol_rows(df: pd.DataFrame) -> pd.DataFrame:
@@ -97,6 +105,72 @@ def _excel_safe(value):
     return str(value)
 
 
+def _website_axis_domain(values: pd.Series) -> tuple[float, float] | None:
+    """Use the exact same Y-domain rule as the Streamlit/Altair graph."""
+    return padded_axis_domain(pd.to_numeric(values, errors="coerce"))
+
+
+def _grade_axis_labels(data: pd.DataFrame) -> list[str]:
+    """Sparse grade labels at the midpoint of each contiguous stage segment."""
+    if data.empty or "Stage" not in data.columns or "Grade (%)" not in data.columns:
+        return [""] * len(data)
+
+    stage = pd.to_numeric(data["Stage"], errors="coerce")
+    grade = pd.to_numeric(data["Grade (%)"], errors="coerce")
+    labels = [""] * len(data)
+
+    # A new segment begins whenever stage number changes. This preserves the
+    # 0,1,...,6,5,...,0 protocol order even though grades repeat.
+    segment_start = 0
+    for i in range(1, len(data) + 1):
+        end_segment = i == len(data)
+        if not end_segment:
+            a, b = stage.iloc[i - 1], stage.iloc[i]
+            end_segment = (pd.isna(a) != pd.isna(b)) or (pd.notna(a) and pd.notna(b) and not np.isclose(a, b))
+        if end_segment:
+            mid = segment_start + (i - segment_start - 1) // 2
+            g = grade.iloc[mid]
+            if pd.notna(g):
+                labels[mid] = f"{float(g):g}%"
+            segment_start = i
+    return labels
+
+
+def _pair_variables(variable_labels: list[str]) -> list[tuple[str, str | None]]:
+    labels = list(variable_labels)
+    return [(labels[i], labels[i + 1] if i + 1 < len(labels) else None) for i in range(0, len(labels), 2)]
+
+
+def _series_rows(data: pd.DataFrame, condition_column: str | None):
+    if condition_column and condition_column in data.columns:
+        for condition in pd.unique(data[condition_column].dropna()):
+            rows = np.flatnonzero(data[condition_column].astype(str).eq(str(condition)).to_numpy())
+            if rows.size:
+                yield str(condition), int(rows[0]) + 1, int(rows[-1]) + 1
+    elif len(data):
+        yield None, 1, len(data)
+
+
+def _set_website_axis(chart, *, axis: str, label: str, domain: tuple[float, float] | None):
+    cfg = {
+        "name": label,
+        "major_gridlines": {"visible": axis == "y"},
+        "line": {"color": "#888888", "width": 1},
+        "num_font": {"color": "#333333"},
+        "name_font": {"color": "#333333", "bold": True},
+    }
+    if domain is not None:
+        cfg["min"] = float(domain[0])
+        cfg["max"] = float(domain[1])
+    if axis == "y":
+        chart.set_y_axis(cfg)
+    else:
+        # Secondary axis should not add another grid. It mirrors the website's
+        # independent right-side scale.
+        cfg["major_gridlines"] = {"visible": False}
+        chart.set_y2_axis(cfg)
+
+
 def graph_excel_bytes(
     data: pd.DataFrame,
     variable_labels: list[str],
@@ -105,7 +179,13 @@ def graph_excel_bytes(
     x_column: str,
     condition_column: str | None = None,
 ) -> bytes:
-    """Create an .xlsx workbook containing graph data and native Excel charts."""
+    """Create a workbook with website-style dual-axis Excel charts.
+
+    Variables are paired in selection order. Each pair is plotted exactly like
+    the web graph: first variable = solid left axis, second variable = dashed
+    right axis, with the same padded Y-axis domain calculation. If an odd final
+    variable remains, it receives a single-axis chart.
+    """
     import xlsxwriter
 
     output = BytesIO()
@@ -124,10 +204,14 @@ def graph_excel_bytes(
     note_fmt = workbook.add_format({"font_color": "#666666", "italic": True})
     num_fmt = workbook.add_format({"num_format": "0.000"})
 
-    columns = list(data.columns)
+    export_data = data.copy()
+    if x_column == "Grade (%)":
+        export_data["__Chart grade label"] = _grade_axis_labels(export_data)
+
+    columns = list(export_data.columns)
     for col_idx, name in enumerate(columns):
         data_ws.write(0, col_idx, name, header_fmt)
-    for row_idx, row in enumerate(data.itertuples(index=False, name=None), start=1):
+    for row_idx, row in enumerate(export_data.itertuples(index=False, name=None), start=1):
         for col_idx, value in enumerate(row):
             clean = _excel_safe(value)
             if isinstance(clean, float):
@@ -140,60 +224,101 @@ def graph_excel_bytes(
                 data_ws.write(row_idx, col_idx, clean)
 
     data_ws.freeze_panes(1, 0)
-    if len(data):
-        data_ws.autofilter(0, 0, len(data), max(0, len(columns) - 1))
+    if len(export_data):
+        data_ws.autofilter(0, 0, len(export_data), max(0, len(columns) - 1))
     for idx, name in enumerate(columns):
         width = min(max(len(str(name)) + 2, 12), 28)
         data_ws.set_column(idx, idx, width)
+    if "__Chart grade label" in columns:
+        helper_idx = columns.index("__Chart grade label")
+        data_ws.set_column(helper_idx, helper_idx, None, None, {"hidden": True})
 
     charts_ws.write("A1", title, info_fmt)
     charts_ws.write("A2", "Selected variables: " + ", ".join(variable_labels))
     charts_ws.write("A3", f"X axis: {x_column}")
-    charts_ws.write("A4", "Charts use the exact rows exported on the Graph Data sheet.", note_fmt)
+    charts_ws.write(
+        "A4",
+        "Charts mirror the website: solid line = left axis; dashed line = right axis; Y-axis limits use the same padded visible-data rule.",
+        note_fmt,
+    )
 
-    if data.empty or x_column not in data.columns:
+    if export_data.empty or x_column not in export_data.columns:
         workbook.close()
         return output.getvalue()
 
     col_index = {name: idx for idx, name in enumerate(columns)}
-    x_idx = col_index[x_column]
-    variable_labels = [label for label in variable_labels if label in col_index]
+    valid_labels = [label for label in variable_labels if label in col_index]
+    pairs = _pair_variables(valid_labels)
+    if not pairs:
+        workbook.close()
+        return output.getvalue()
 
-    # Each selected variable gets its own chart so variables with different units/scales remain readable.
-    for chart_idx, variable in enumerate(variable_labels):
+    category_column = "__Chart grade label" if x_column == "Grade (%)" else x_column
+    category_idx = col_index[category_column]
+
+    # Excel line charts use category positions. The sparse helper labels show
+    # only one grade label per stage, matching the website's protocol-order axis.
+    conditions = list(pd.unique(export_data[condition_column].dropna())) if condition_column and condition_column in export_data.columns else [None]
+    color_by_condition = {
+        str(condition): _ALTAIR_COLORS[i % len(_ALTAIR_COLORS)]
+        for i, condition in enumerate(conditions)
+        if condition is not None
+    }
+
+    for chart_idx, (left_var, right_var) in enumerate(pairs):
         chart = workbook.add_chart({"type": "line"})
-        value_idx = col_index[variable]
-        if condition_column and condition_column in data.columns:
-            for condition in pd.unique(data[condition_column].dropna()):
-                mask = data[condition_column].astype(str).eq(str(condition))
-                rows = np.flatnonzero(mask.to_numpy())
-                if rows.size == 0:
-                    continue
-                first = int(rows[0]) + 1
-                last = int(rows[-1]) + 1
-                chart.add_series({
-                    "name": str(condition),
-                    "categories": ["Graph Data", first, x_idx, last, x_idx],
-                    "values": ["Graph Data", first, value_idx, last, value_idx],
-                    "line": {"width": 1.5},
-                })
-        else:
-            first, last = 1, len(data)
+        left_idx = col_index[left_var]
+        right_idx = col_index[right_var] if right_var else None
+
+        for condition, first, last in _series_rows(export_data, condition_column):
+            color = color_by_condition.get(str(condition), _ALTAIR_COLORS[0])
+            left_name = f"{condition} | {left_var}" if condition is not None else left_var
             chart.add_series({
-                "name": variable,
-                "categories": ["Graph Data", first, x_idx, last, x_idx],
-                "values": ["Graph Data", first, value_idx, last, value_idx],
-                "line": {"width": 1.5},
+                "name": left_name,
+                "categories": ["Graph Data", first, category_idx, last, category_idx],
+                "values": ["Graph Data", first, left_idx, last, left_idx],
+                "line": {"color": color, "width": 2.0},
+            })
+            if right_idx is not None:
+                right_name = f"{condition} | {right_var}" if condition is not None else right_var
+                chart.add_series({
+                    "name": right_name,
+                    "categories": ["Graph Data", first, category_idx, last, category_idx],
+                    "values": ["Graph Data", first, right_idx, last, right_idx],
+                    "y2_axis": True,
+                    "line": {"color": color, "width": 2.0, "dash_type": "dash"},
+                })
+
+        left_domain = _website_axis_domain(export_data[left_var])
+        right_domain = _website_axis_domain(export_data[right_var]) if right_var else None
+        _set_website_axis(chart, axis="y", label=left_var, domain=left_domain)
+        if right_var:
+            _set_website_axis(chart, axis="y2", label=right_var, domain=right_domain)
+
+        if x_column == "Grade (%)":
+            chart.set_x_axis({
+                "name": "Grade (%)",
+                "label_position": "low",
+                "major_tick_mark": "none",
+                "line": {"color": "#888888", "width": 1},
+                "num_font": {"color": "#333333"},
+                "name_font": {"color": "#333333", "bold": True},
+            })
+        else:
+            chart.set_x_axis({
+                "name": x_column,
+                "line": {"color": "#888888", "width": 1},
+                "num_font": {"color": "#333333"},
+                "name_font": {"color": "#333333", "bold": True},
             })
 
-        chart.set_title({"name": variable})
-        chart.set_x_axis({"name": x_column})
-        chart.set_y_axis({"name": variable, "major_gridlines": {"visible": True}})
+        chart_title = left_var if not right_var else f"{left_var} + {right_var}"
+        chart.set_title({"name": chart_title})
         chart.set_legend({"position": "bottom"})
-        chart.set_size({"width": 720, "height": 340})
-        row = 6 + (chart_idx // 2) * 18
-        col = (chart_idx % 2) * 10
-        charts_ws.insert_chart(row, col, chart)
+        chart.set_chartarea({"fill": {"color": "#FFFFFF"}, "border": {"none": True}})
+        chart.set_plotarea({"fill": {"color": "#FFFFFF"}, "border": {"color": "#D9D9D9"}})
+        chart.set_size({"width": 900, "height": 460})
+        charts_ws.insert_chart(6 + chart_idx * 24, 0, chart)
 
     workbook.close()
     return output.getvalue()
