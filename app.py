@@ -27,6 +27,8 @@ EXPORT_OPTIONS = dict(CORE_OPTIONS)
 # Export-only option requested for custom Excel graph pairings. Keeping it out of
 # CORE_VARIABLES preserves the intentionally simplified web UI and Sad/Happy summaries.
 EXPORT_OPTIONS["Crank angular velocity (rad/s)"] = "crank_angular_velocity_rad_s"
+MAIN_GRAPH_OPTIONS = dict(CORE_OPTIONS)
+MAIN_GRAPH_OPTIONS["Crank angular velocity (rad/s)"] = "crank_angular_velocity_rad_s"
 DISPLAY_COLUMNS = [
     "elapsed_time_s", "stage_number", "stage_grade_percent", "grade_phase",
     "gear_shift", "gear_shift_direction", "gear_from", "gear_to",
@@ -776,12 +778,12 @@ def single_mode() -> None:
     tabs = st.tabs(["Graph", "Sad vs happy gear", "Folded comparison", "Raw data"])
     with tabs[0]:
         c1, c2 = st.columns(2)
-        options = list(CORE_OPTIONS)
+        options = list(MAIN_GRAPH_OPTIONS)
         left_default = options.index("Cadence (rpm)") if "Cadence (rpm)" in options else 0
         right_default = options.index("Power (W)") if "Power (W)" in options else min(1, len(options) - 1)
         left_label = c1.selectbox("Left Y-axis variable", options, index=left_default, key="single_graph_left_var")
         right_label = c2.selectbox("Right Y-axis variable", options, index=right_default, key="single_graph_right_var")
-        dual_line_chart(df, left_label, CORE_OPTIONS[left_label], right_label, CORE_OPTIONS[right_label])
+        dual_line_chart(df, left_label, MAIN_GRAPH_OPTIONS[left_label], right_label, MAIN_GRAPH_OPTIONS[right_label])
     with tabs[1]:
         gear_window_section(df)
     with tabs[2]:
@@ -1096,15 +1098,15 @@ def compare_mode() -> None:
     st.success("Comparison ready: " + " vs ".join(analyses))
     tabs = st.tabs(["Compare traces", "Sad vs happy gear", "Folded comparison"])
     with tabs[0]:
-        options = list(CORE_OPTIONS)
+        options = list(MAIN_GRAPH_OPTIONS)
         left_default = options.index("Cadence (rpm)") if "Cadence (rpm)" in options else 0
         right_default = options.index("Power (W)") if "Power (W)" in options else min(1, len(options) - 1)
         c1, c2, c3 = st.columns([2, 2, 2])
         left_label = c1.selectbox("Left Y-axis variable", options, index=left_default, key="multi_left_var")
         right_label = c2.selectbox("Right Y-axis variable", options, index=right_default, key="multi_right_var")
         alignment = c3.selectbox("Alignment", ["Stage aligned (0-100% within each stage)", "Elapsed time"], key="multi_align")
-        left_variable = CORE_OPTIONS[left_label]
-        right_variable = CORE_OPTIONS[right_label]
+        left_variable = MAIN_GRAPH_OPTIONS[left_label]
+        right_variable = MAIN_GRAPH_OPTIONS[right_label]
         compare_dual_line_chart(analyses, left_label, left_variable, right_label, right_variable, alignment)
         s1, s2 = st.columns(2)
         left_stats = stage_statistics(analyses, left_variable)

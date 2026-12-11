@@ -1,3 +1,9 @@
+## Crank angular velocity on main graphs
+- Added **Crank angular velocity (rad/s)** to the left- and right-axis variable dropdowns on the Single FIT main graph.
+- Added the same option to the multi-file Compare traces graph.
+- Angular velocity remains outside the simplified Sad/Happy summary variable set.
+- Full regression suite remains passing.
+
 ## Custom paired Excel graph builder
 - Replaced the flat "Variables to include" export selector with explicit Graph 1, Graph 2, etc. builders.
 - Every export graph has independent left-axis and right-axis variable dropdowns.

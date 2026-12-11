@@ -60,7 +60,7 @@ bash run_mac_linux.sh
 Deploy `app.py` with Streamlit Community Cloud, using the repository root as the working directory.
 
 ## Graph overlay
-The main graph can overlay two selected variables at once using independent left and right Y-axes. In multi-file comparison, both selected variables can be overlaid across conditions.
+The main graph can overlay two selected variables at once using independent left and right Y-axes. Crank angular velocity (rad/s) is now available on either main-graph axis alongside the core variables. In multi-file comparison, both selected variables can be overlaid across conditions.
 
 
 ### Graph X axis
