@@ -75,13 +75,14 @@ The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 ->
 - Multi-file comparison has the same reliable range selection and condition-specific section statistics.
 
 ### Graph downloads
-- In the Graph and Compare traces views, choose any combination of the nine core variables for export, independent of the two variables currently shown on the web graph.
+- In the Graph and Compare traces views, build explicit export graphs rather than selecting one flat variable list.
+- Each export graph has two dropdowns: a left-axis variable and a right-axis variable. Use **Add graph** to create Graph 2, Graph 3, and so on.
+- The same variable can be reused across many graphs, for example Matched gear ratio + Crank torque, Matched gear ratio + Cadence, and Matched gear ratio + Crank angular velocity.
+- Crank angular velocity (rad/s) is available as an export graph variable in addition to the simplified app's nine core display variables.
 - Export either the current selected/zoomed section or the whole protocol trial.
-- CSV downloads contain the exact graph rows plus time, grade, stage, phase, and every selected variable.
-- Excel downloads contain the same data on a `Graph Data` sheet plus native Excel charts on a `Charts` sheet.
-- Excel creates one chart per selected variable so variables with very different units and scales remain readable. Multi-file Excel charts show one series per condition.
+- CSV downloads contain the exact graph rows plus time, grade, stage, phase, and the union of every variable used in the requested graphs.
+- Excel downloads contain the same data on a `Graph Data` sheet plus one native dual-axis Excel chart for every requested graph on a `Charts` sheet.
 - CSV files cannot contain embedded charts, so use the Excel download when you want a workbook with charts already created.
 
-
 ### Excel graph export
-Excel downloads reproduce the website graph style: selected variables are paired into dual-axis charts, with a solid primary-axis line, dashed secondary-axis line, grade labels in protocol order, and the same padded Y-axis limits used on the website. If more than two variables are selected, additional dual-axis charts are created in pairs so every selected variable remains readable.
+Excel downloads reproduce the website graph style for every requested pair: solid primary-axis line, dashed secondary-axis line, grade labels in protocol order, and the same padded Y-axis limits used on the website. Multi-file exports keep condition colors consistent across both axes.

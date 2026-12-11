@@ -23,6 +23,10 @@ from src.stages import STAGE_DURATION_S, STAGE_GRADES_PERCENT
 st.set_page_config(page_title="Cycling FIT Lab Simple", page_icon="🚴", layout="wide")
 
 CORE_OPTIONS = {f"{label} ({units})" if units != "ratio" else label: col for label, (col, units) in CORE_VARIABLES.items()}
+EXPORT_OPTIONS = dict(CORE_OPTIONS)
+# Export-only option requested for custom Excel graph pairings. Keeping it out of
+# CORE_VARIABLES preserves the intentionally simplified web UI and Sad/Happy summaries.
+EXPORT_OPTIONS["Crank angular velocity (rad/s)"] = "crank_angular_velocity_rad_s"
 DISPLAY_COLUMNS = [
     "elapsed_time_s", "stage_number", "stage_grade_percent", "grade_phase",
     "gear_shift", "gear_shift_direction", "gear_from", "gear_to",
@@ -543,7 +547,92 @@ def raw_export(df: pd.DataFrame) -> pd.DataFrame:
     return df[cols].copy()
 
 def _graph_export_variable_mapping(labels: list[str]) -> dict[str, str]:
-    return {label: CORE_OPTIONS[label] for label in labels if label in CORE_OPTIONS}
+    return {label: EXPORT_OPTIONS[label] for label in labels if label in EXPORT_OPTIONS}
+
+
+def _graph_pair_controls(default_labels: list[str], key_prefix: str) -> list[tuple[str, str]]:
+    """Build one or more explicit two-variable export graphs."""
+    options = list(EXPORT_OPTIONS)
+    defaults = [label for label in dict.fromkeys(default_labels) if label in EXPORT_OPTIONS]
+    if not defaults:
+        defaults = options[:2]
+    if len(defaults) == 1:
+        defaults.append(next((x for x in options if x != defaults[0]), defaults[0]))
+
+    count_key = f"{key_prefix}_export_graph_count"
+    if count_key not in st.session_state:
+        st.session_state[count_key] = 1
+
+    st.markdown("##### Excel graph builder")
+    st.caption(
+        "Each exported graph has its own left-axis and right-axis variable. "
+        "Use Add graph to create as many separate dual-axis Excel charts as you need."
+    )
+
+    add_col, remove_col, _ = st.columns([1, 1, 4])
+    if add_col.button("+ Add graph", key=f"{key_prefix}_add_export_graph"):
+        st.session_state[count_key] = min(int(st.session_state[count_key]) + 1, 12)
+        st.rerun()
+    if remove_col.button(
+        "Remove last",
+        key=f"{key_prefix}_remove_export_graph",
+        disabled=int(st.session_state[count_key]) <= 1,
+    ):
+        st.session_state[count_key] = max(1, int(st.session_state[count_key]) - 1)
+        st.rerun()
+
+    pairs: list[tuple[str, str]] = []
+    count = int(st.session_state[count_key])
+    for idx in range(count):
+        st.markdown(f"**Graph {idx + 1}**")
+        c1, c2 = st.columns(2)
+
+        if idx == 0:
+            left_default, right_default = defaults[0], defaults[1]
+        else:
+            left_default = "Matched gear ratio" if "Matched gear ratio" in EXPORT_OPTIONS else defaults[0]
+            preferred_rights = [
+                "Crank torque (N*m)",
+                "Cadence (rpm)",
+                "Crank angular velocity (rad/s)",
+                "Power (W)",
+            ]
+            right_default = next(
+                (label for label in preferred_rights if label in EXPORT_OPTIONS and label != left_default),
+                defaults[1],
+            )
+
+        left = c1.selectbox(
+            f"Graph {idx + 1} left Y-axis",
+            options,
+            index=options.index(left_default),
+            key=f"{key_prefix}_export_graph_{idx}_left",
+        )
+        right = c2.selectbox(
+            f"Graph {idx + 1} right Y-axis",
+            options,
+            index=options.index(right_default),
+            key=f"{key_prefix}_export_graph_{idx}_right",
+        )
+        pairs.append((left, right))
+
+    duplicate_graphs = [i + 1 for i, (left, right) in enumerate(pairs) if left == right]
+    if duplicate_graphs:
+        st.warning(
+            "Choose two different variables for "
+            + ", ".join(f"Graph {i}" for i in duplicate_graphs)
+            + ". The download buttons are disabled until each graph has two different variables."
+        )
+    return pairs
+
+
+def _flatten_graph_pairs(graph_pairs: list[tuple[str, str]]) -> list[str]:
+    labels: list[str] = []
+    for left, right in graph_pairs:
+        for label in (left, right):
+            if label not in labels:
+                labels.append(label)
+    return labels
 
 
 def _single_graph_export_controls(
@@ -554,25 +643,18 @@ def _single_graph_export_controls(
 ) -> None:
     st.markdown("#### Download graph data and Excel charts")
     st.caption(
-        "Choose any core variables to export. CSV contains the underlying rows only. "
-        "Excel contains the same data plus website-style dual-axis charts. Variables are paired in selection order: solid line on the left axis, dashed line on the right axis, with the same Y-axis limits as the website."
+        "Build one or more two-variable Excel graphs. Each graph keeps its own primary and secondary Y-axis. "
+        "CSV contains the underlying rows for every variable used by any graph."
     )
-    defaults = list(dict.fromkeys([label for label in default_labels if label in CORE_OPTIONS]))
-    labels = st.multiselect(
-        "Variables to include",
-        list(CORE_OPTIONS),
-        default=defaults,
-        key=f"{key_prefix}_export_variables",
-    )
+    graph_pairs = _graph_pair_controls(default_labels, key_prefix)
     scope = st.radio(
         "Export range",
         ["Selected section", "Whole trial"],
         horizontal=True,
         key=f"{key_prefix}_export_scope",
     )
-    if not labels:
-        st.info("Choose at least one variable to enable graph downloads.")
-        return
+    invalid_pair = any(left == right for left, right in graph_pairs)
+    labels = _flatten_graph_pairs(graph_pairs)
     variables = _graph_export_variable_mapping(labels)
     time_range = selected_time_range if scope == "Selected section" else None
     export = single_graph_export_frame(df, variables, time_range=time_range)
@@ -587,12 +669,14 @@ def _single_graph_export_controls(
         f"cycling_graph_{slug}.csv",
         "text/csv",
         key=f"{key_prefix}_graph_csv",
+        disabled=invalid_pair,
     )
     excel = graph_excel_bytes(
         export,
         labels,
         title=f"Cycling FIT Lab Simple - {scope}",
         x_column="Grade (%)",
+        graph_pairs=graph_pairs,
     )
     c2.download_button(
         "Download Excel with charts",
@@ -600,6 +684,7 @@ def _single_graph_export_controls(
         f"cycling_graph_{slug}.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"{key_prefix}_graph_xlsx",
+        disabled=invalid_pair,
     )
 
 
@@ -612,25 +697,18 @@ def _comparison_graph_export_controls(
 ) -> None:
     st.markdown("#### Download comparison data and Excel charts")
     st.caption(
-        "Choose any core variables to export across all conditions. CSV contains the plotted rows; "
-        "Excel contains the same rows plus website-style dual-axis comparison charts. Variables are paired in selection order with matching left/right Y-axis limits."
+        "Build one or more two-variable comparison graphs. Each graph has its own left and right Y-axis, "
+        "and each condition is plotted on both variables. CSV contains all variables used by any graph."
     )
-    defaults = list(dict.fromkeys([label for label in default_labels if label in CORE_OPTIONS]))
-    labels = st.multiselect(
-        "Variables to include",
-        list(CORE_OPTIONS),
-        default=defaults,
-        key=f"{key_prefix}_export_variables",
-    )
+    graph_pairs = _graph_pair_controls(default_labels, key_prefix)
     scope = st.radio(
         "Export range",
         ["Selected section", "Whole trial"],
         horizontal=True,
         key=f"{key_prefix}_export_scope",
     )
-    if not labels:
-        st.info("Choose at least one variable to enable graph downloads.")
-        return
+    invalid_pair = any(left == right for left, right in graph_pairs)
+    labels = _flatten_graph_pairs(graph_pairs)
     variables = _graph_export_variable_mapping(labels)
     x_range = selected_x_range if scope == "Selected section" else None
     export = comparison_graph_export_frame(analyses, variables, alignment, x_range=x_range)
@@ -645,6 +723,7 @@ def _comparison_graph_export_controls(
         f"cycling_comparison_{slug}.csv",
         "text/csv",
         key=f"{key_prefix}_graph_csv",
+        disabled=invalid_pair,
     )
     x_column = "Grade (%)" if alignment.startswith("Stage") else "Time (s)"
     excel = graph_excel_bytes(
@@ -653,6 +732,7 @@ def _comparison_graph_export_controls(
         title=f"Cycling FIT Lab Simple comparison - {scope}",
         x_column=x_column,
         condition_column="Condition",
+        graph_pairs=graph_pairs,
     )
     c2.download_button(
         "Download Excel with charts",
@@ -660,6 +740,7 @@ def _comparison_graph_export_controls(
         f"cycling_comparison_{slug}.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"{key_prefix}_graph_xlsx",
+        disabled=invalid_pair,
     )
 
 

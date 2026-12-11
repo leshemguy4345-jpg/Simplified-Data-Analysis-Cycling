@@ -1,3 +1,12 @@
+## Custom paired Excel graph builder
+- Replaced the flat "Variables to include" export selector with explicit Graph 1, Graph 2, etc. builders.
+- Every export graph has independent left-axis and right-axis variable dropdowns.
+- Added **Add graph** and **Remove last** controls so users can export multiple website-style dual-axis charts in one workbook.
+- The same variable can be reused across graphs, enabling comparisons such as Matched gear ratio + Crank torque, Matched gear ratio + Cadence, and Matched gear ratio + Crank angular velocity.
+- Added Crank angular velocity (rad/s) to export graph choices without expanding the simplified Sad/Happy summary variable set.
+- CSV export includes the union of all variables used across requested graphs.
+- Full regression suite: 92 tests passing.
+
 ## Website-style Excel graph export
 - Excel charts now mirror the website dual-axis graph instead of creating one single-axis chart per variable.
 - Selected variables are paired in order: first on the solid left axis, second on the dashed right axis.
