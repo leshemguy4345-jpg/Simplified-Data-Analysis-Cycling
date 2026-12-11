@@ -178,13 +178,16 @@ def graph_excel_bytes(
     title: str,
     x_column: str,
     condition_column: str | None = None,
+    graph_pairs: list[tuple[str, str | None]] | None = None,
 ) -> bytes:
     """Create a workbook with website-style dual-axis Excel charts.
 
-    Variables are paired in selection order. Each pair is plotted exactly like
-    the web graph: first variable = solid left axis, second variable = dashed
-    right axis, with the same padded Y-axis domain calculation. If an odd final
-    variable remains, it receives a single-axis chart.
+    When graph_pairs is supplied, each tuple defines one requested graph:
+    first variable = solid left axis, second variable = dashed right axis.
+    This allows a variable such as gear ratio to be reused across several
+    independent graphs. Without graph_pairs, variables are paired in selection
+    order for backward compatibility. All charts use the same padded Y-axis
+    domain calculation as the website.
     """
     import xlsxwriter
 
@@ -248,10 +251,22 @@ def graph_excel_bytes(
 
     col_index = {name: idx for idx, name in enumerate(columns)}
     valid_labels = [label for label in variable_labels if label in col_index]
-    pairs = _pair_variables(valid_labels)
+    if graph_pairs is None:
+        pairs = _pair_variables(valid_labels)
+    else:
+        pairs = [
+            (left, right if right in col_index else None)
+            for left, right in graph_pairs
+            if left in col_index
+        ]
     if not pairs:
         workbook.close()
         return output.getvalue()
+
+    charts_ws.write("A5", "Requested graphs:", note_fmt)
+    for pair_idx, (left, right) in enumerate(pairs, start=1):
+        pair_text = left if right is None else f"{left} + {right}"
+        charts_ws.write(4 + pair_idx, 0, f"Graph {pair_idx}: {pair_text}")
 
     category_column = "__Chart grade label" if x_column == "Grade (%)" else x_column
     category_idx = col_index[category_column]
@@ -318,7 +333,7 @@ def graph_excel_bytes(
         chart.set_chartarea({"fill": {"color": "#FFFFFF"}, "border": {"none": True}})
         chart.set_plotarea({"fill": {"color": "#FFFFFF"}, "border": {"color": "#D9D9D9"}})
         chart.set_size({"width": 900, "height": 460})
-        charts_ws.insert_chart(6 + chart_idx * 24, 0, chart)
+        charts_ws.insert_chart(7 + len(pairs) + chart_idx * 24, 0, chart)
 
     workbook.close()
     return output.getvalue()
