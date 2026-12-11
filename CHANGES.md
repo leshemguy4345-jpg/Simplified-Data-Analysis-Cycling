@@ -1,3 +1,11 @@
+## Website-style Excel graph export
+- Excel charts now mirror the website dual-axis graph instead of creating one single-axis chart per variable.
+- Selected variables are paired in order: first on the solid left axis, second on the dashed right axis.
+- Excel Y-axis minimum and maximum use the exact same padded-axis rule as the website for the exported range.
+- Grade-axis exports use sparse protocol-order grade labels.
+- Multi-file exports reuse condition colors across the primary and secondary series.
+- Extra selected variables create additional dual-axis charts in pairs.
+
 
 ## Persistent cursor readout
 - The graph readout box is now visible continuously rather than appearing only during hover.

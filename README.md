@@ -81,3 +81,7 @@ The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 ->
 - Excel downloads contain the same data on a `Graph Data` sheet plus native Excel charts on a `Charts` sheet.
 - Excel creates one chart per selected variable so variables with very different units and scales remain readable. Multi-file Excel charts show one series per condition.
 - CSV files cannot contain embedded charts, so use the Excel download when you want a workbook with charts already created.
+
+
+### Excel graph export
+Excel downloads reproduce the website graph style: selected variables are paired into dual-axis charts, with a solid primary-axis line, dashed secondary-axis line, grade labels in protocol order, and the same padded Y-axis limits used on the website. If more than two variables are selected, additional dual-axis charts are created in pairs so every selected variable remains readable.

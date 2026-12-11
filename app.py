@@ -555,7 +555,7 @@ def _single_graph_export_controls(
     st.markdown("#### Download graph data and Excel charts")
     st.caption(
         "Choose any core variables to export. CSV contains the underlying rows only. "
-        "Excel contains the same data plus a native Excel chart for every selected variable."
+        "Excel contains the same data plus website-style dual-axis charts. Variables are paired in selection order: solid line on the left axis, dashed line on the right axis, with the same Y-axis limits as the website."
     )
     defaults = list(dict.fromkeys([label for label in default_labels if label in CORE_OPTIONS]))
     labels = st.multiselect(
@@ -613,7 +613,7 @@ def _comparison_graph_export_controls(
     st.markdown("#### Download comparison data and Excel charts")
     st.caption(
         "Choose any core variables to export across all conditions. CSV contains the plotted rows; "
-        "Excel contains the same rows plus one comparison chart per selected variable."
+        "Excel contains the same rows plus website-style dual-axis comparison charts. Variables are paired in selection order with matching left/right Y-axis limits."
     )
     defaults = list(dict.fromkeys([label for label in default_labels if label in CORE_OPTIONS]))
     labels = st.multiselect(
