@@ -11,6 +11,7 @@ import streamlit as st
 from src.calculations import add_derived_variables
 from src.fit_parser import parse_fit_upload
 from src.folded import folded_difference_table, folded_stage_summary
+from src.exporters import comparison_graph_export_frame, graph_excel_bytes, single_graph_export_frame
 from src.gear_windows import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, bad_happy_summary, compare_bad_happy
 from src.gearing import straight_block_teeth
 from src.interactive import section_metadata, section_summary, selected_section
@@ -416,6 +417,12 @@ def dual_line_chart(
         right_label,
         right_variable,
     )
+    _single_graph_export_controls(
+        df,
+        (float(time_range[0]), float(time_range[1])),
+        [left_label, right_label],
+        key_prefix=f"single_{left_variable}_{right_variable}",
+    )
 
 def folded_trace(data: pd.DataFrame, variable: str, condition: str | None = None) -> pd.DataFrame:
     required = {"elapsed_time_s", "stage_number", "stage_grade_percent", variable}
@@ -534,6 +541,126 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
 def raw_export(df: pd.DataFrame) -> pd.DataFrame:
     cols = [c for c in DISPLAY_COLUMNS if c in df.columns]
     return df[cols].copy()
+
+def _graph_export_variable_mapping(labels: list[str]) -> dict[str, str]:
+    return {label: CORE_OPTIONS[label] for label in labels if label in CORE_OPTIONS}
+
+
+def _single_graph_export_controls(
+    df: pd.DataFrame,
+    selected_time_range: tuple[float, float],
+    default_labels: list[str],
+    key_prefix: str,
+) -> None:
+    st.markdown("#### Download graph data and Excel charts")
+    st.caption(
+        "Choose any core variables to export. CSV contains the underlying rows only. "
+        "Excel contains the same data plus a native Excel chart for every selected variable."
+    )
+    defaults = list(dict.fromkeys([label for label in default_labels if label in CORE_OPTIONS]))
+    labels = st.multiselect(
+        "Variables to include",
+        list(CORE_OPTIONS),
+        default=defaults,
+        key=f"{key_prefix}_export_variables",
+    )
+    scope = st.radio(
+        "Export range",
+        ["Selected section", "Whole trial"],
+        horizontal=True,
+        key=f"{key_prefix}_export_scope",
+    )
+    if not labels:
+        st.info("Choose at least one variable to enable graph downloads.")
+        return
+    variables = _graph_export_variable_mapping(labels)
+    time_range = selected_time_range if scope == "Selected section" else None
+    export = single_graph_export_frame(df, variables, time_range=time_range)
+    if export.empty:
+        st.info("No graph rows are available for that export range.")
+        return
+    slug = "selected_section" if scope == "Selected section" else "whole_trial"
+    c1, c2 = st.columns(2)
+    c1.download_button(
+        "Download graph data CSV",
+        export.to_csv(index=False).encode("utf-8"),
+        f"cycling_graph_{slug}.csv",
+        "text/csv",
+        key=f"{key_prefix}_graph_csv",
+    )
+    excel = graph_excel_bytes(
+        export,
+        labels,
+        title=f"Cycling FIT Lab Simple - {scope}",
+        x_column="Grade (%)",
+    )
+    c2.download_button(
+        "Download Excel with charts",
+        excel,
+        f"cycling_graph_{slug}.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key=f"{key_prefix}_graph_xlsx",
+    )
+
+
+def _comparison_graph_export_controls(
+    analyses: dict[str, pd.DataFrame],
+    alignment: str,
+    selected_x_range: tuple[float, float],
+    default_labels: list[str],
+    key_prefix: str,
+) -> None:
+    st.markdown("#### Download comparison data and Excel charts")
+    st.caption(
+        "Choose any core variables to export across all conditions. CSV contains the plotted rows; "
+        "Excel contains the same rows plus one comparison chart per selected variable."
+    )
+    defaults = list(dict.fromkeys([label for label in default_labels if label in CORE_OPTIONS]))
+    labels = st.multiselect(
+        "Variables to include",
+        list(CORE_OPTIONS),
+        default=defaults,
+        key=f"{key_prefix}_export_variables",
+    )
+    scope = st.radio(
+        "Export range",
+        ["Selected section", "Whole trial"],
+        horizontal=True,
+        key=f"{key_prefix}_export_scope",
+    )
+    if not labels:
+        st.info("Choose at least one variable to enable graph downloads.")
+        return
+    variables = _graph_export_variable_mapping(labels)
+    x_range = selected_x_range if scope == "Selected section" else None
+    export = comparison_graph_export_frame(analyses, variables, alignment, x_range=x_range)
+    if export.empty:
+        st.info("No comparison rows are available for that export range.")
+        return
+    slug = "selected_section" if scope == "Selected section" else "whole_trial"
+    c1, c2 = st.columns(2)
+    c1.download_button(
+        "Download comparison CSV",
+        export.to_csv(index=False).encode("utf-8"),
+        f"cycling_comparison_{slug}.csv",
+        "text/csv",
+        key=f"{key_prefix}_graph_csv",
+    )
+    x_column = "Grade (%)" if alignment.startswith("Stage") else "Time (s)"
+    excel = graph_excel_bytes(
+        export,
+        labels,
+        title=f"Cycling FIT Lab Simple comparison - {scope}",
+        x_column=x_column,
+        condition_column="Condition",
+    )
+    c2.download_button(
+        "Download Excel with charts",
+        excel,
+        f"cycling_comparison_{slug}.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key=f"{key_prefix}_graph_xlsx",
+    )
 
 
 def single_mode() -> None:
@@ -810,6 +937,13 @@ def compare_dual_line_chart(
         hover_name="multi_zoom_hover",
     )
     st.altair_chart(zoom_chart, width="stretch", key=f"multi_zoom_{alignment}_{left_variable}_{right_variable}")
+    _comparison_graph_export_controls(
+        analyses,
+        alignment,
+        x_range,
+        [left_label, right_label],
+        key_prefix=f"multi_{alignment}_{left_variable}_{right_variable}",
+    )
 
 def compare_folded(analyses: dict[str, pd.DataFrame]) -> None:
     st.subheader("Folded comparison across files")

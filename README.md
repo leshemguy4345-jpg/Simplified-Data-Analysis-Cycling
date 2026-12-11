@@ -73,3 +73,11 @@ The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 ->
 - The app immediately recalculates mean, SD, minimum, maximum, and valid sample count for all nine core variables in the selected section.
 - A second graph automatically displays the selected section zoomed in, with the same vertical guide and readout.
 - Multi-file comparison has the same reliable range selection and condition-specific section statistics.
+
+### Graph downloads
+- In the Graph and Compare traces views, choose any combination of the nine core variables for export, independent of the two variables currently shown on the web graph.
+- Export either the current selected/zoomed section or the whole protocol trial.
+- CSV downloads contain the exact graph rows plus time, grade, stage, phase, and every selected variable.
+- Excel downloads contain the same data on a `Graph Data` sheet plus native Excel charts on a `Charts` sheet.
+- Excel creates one chart per selected variable so variables with very different units and scales remain readable. Multi-file Excel charts show one series per condition.
+- CSV files cannot contain embedded charts, so use the Excel download when you want a workbook with charts already created.

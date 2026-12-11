@@ -76,3 +76,13 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - User-visible wording remains Sad gear throughout.
 - Full simplified regression suite: 85 tests passing.
 
+
+## Selectable graph CSV and Excel chart exports
+- Added variable selection for graph downloads, independent of the two variables displayed in the web overlay.
+- Users can export any combination of cadence, power, crank torque, tangential pedal force, pedal path velocity, cyclic velocity, matched gear ratio, calculated gear ratio, and speed.
+- Added export scope choice for the current selected section or the whole protocol trial.
+- CSV export contains the exact underlying graph rows and all selected variables.
+- Excel export contains a `Graph Data` sheet plus native Excel charts, one chart per selected variable.
+- Multi-file Excel exports chart each selected variable with one series per condition.
+- Added `xlsxwriter` as the workbook/chart export dependency.
+- Full regression suite: 88 tests passing.
