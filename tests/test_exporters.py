@@ -149,3 +149,81 @@ def test_export_frame_can_include_crank_angular_velocity():
     )
     assert "Crank angular velocity (rad/s)" in out.columns
     assert out["Crank angular velocity (rad/s)"].tolist() == [8.0, 8.1, 8.2, 8.3]
+
+
+def test_grade_axis_export_contains_visible_grade_labels_and_tick_interval():
+    data = single_graph_export_frame(
+        sample_df(),
+        {"Cadence (rpm)": "cadence", "Power (W)": "power"},
+    )
+    payload = graph_excel_bytes(
+        data,
+        ["Cadence (rpm)", "Power (W)"],
+        title="Grade axis test",
+        x_column="Grade (%)",
+    )
+    with ZipFile(BytesIO(payload)) as zf:
+        chart_xml = zf.read("xl/charts/chart1.xml").decode("utf-8")
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+    assert "Grade (%)" in shared
+    assert "0%" in shared
+    assert "1%" in shared
+    assert 'tickLblSkip val="1"' in chart_xml
+
+
+def test_tables_excel_bytes_creates_summary_sad_and_happy_sheets():
+    from src.exporters import tables_excel_bytes
+
+    payload = tables_excel_bytes({
+        "Summary": pd.DataFrame({"Variable": ["Cadence"], "Mean": [90.0]}),
+        "Sad gear events": pd.DataFrame({"Event": ["Sad gear"]}),
+        "Happy gear events": pd.DataFrame({"Event": ["Happy gear"]}),
+    })
+    with ZipFile(BytesIO(payload)) as zf:
+        workbook_xml = zf.read("xl/workbook.xml").decode("utf-8")
+    assert "Summary" in workbook_xml
+    assert "Sad gear events" in workbook_xml
+    assert "Happy gear events" in workbook_xml
+
+
+def test_raw_data_excel_contains_green_and_red_highlight_styles():
+    from src.exporters import raw_data_excel_bytes
+
+    data = pd.DataFrame({
+        "Time (s)": [1.0, 2.0, 3.0],
+        "Sad gear window": [False, True, False],
+        "Happy gear window": [True, False, False],
+        "Gear window classification": ["Happy gear", "Sad gear", ""],
+        "Cadence": [80.0, 81.0, 82.0],
+    })
+    payload = raw_data_excel_bytes(data)
+    with ZipFile(BytesIO(payload)) as zf:
+        styles = zf.read("xl/styles.xml").decode("utf-8").upper()
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+    assert "D9EAD3" in styles
+    assert "F4CCCC" in styles
+    assert "Happy gear" in shared
+    assert "Sad gear" in shared
+
+
+def test_folded_style_export_can_chart_two_phase_series_on_grade_axis():
+    data = pd.DataFrame({
+        "Series": ["Increasing"] * 4 + ["Decreasing"] * 4,
+        "Phase": ["Increasing"] * 4 + ["Decreasing"] * 4,
+        "Time (s)": [0, 1, 2, 3, 10, 11, 12, 13],
+        "Grade (%)": [0, 0, 1, 1, 0, 0, 1, 1],
+        "Stage": [1, 1, 2, 2, 4, 4, 3, 3],
+        "Folded grade position (%)": [0.1, 0.8, 1.1, 1.8, 0.1, 0.8, 1.1, 1.8],
+        "Cadence (rpm)": [80, 81, 82, 83, 78, 79, 80, 81],
+    })
+    payload = graph_excel_bytes(
+        data,
+        ["Cadence (rpm)"],
+        title="Folded",
+        x_column="Grade (%)",
+        condition_column="Series",
+        graph_pairs=[("Cadence (rpm)", None)],
+    )
+    charts = _chart_xml(payload)
+    assert len(charts) == 1
+    assert charts[0].count("<c:ser>") == 2

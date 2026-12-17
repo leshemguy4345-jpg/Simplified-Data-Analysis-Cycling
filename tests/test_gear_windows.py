@@ -123,3 +123,16 @@ def test_phase_specific_summary_uses_only_events_from_that_phase():
     assert inc.loc["Cadence", "Happy gear windows"] == 2
     assert dec.loc["Cadence", "Sad gear windows"] == 1
     assert dec.loc["Cadence", "Happy gear windows"] == 2
+
+
+def test_sample_level_membership_matches_same_five_second_windows():
+    from src.gear_windows import gear_window_membership
+
+    df = _df()
+    out = gear_window_membership(df, window_s=5.0)
+    # Happy change at t=10 -> t=5..9. Sad shift at t=15 -> t=10..14.
+    assert out.loc[df["elapsed_time_s"].between(5, 9), "Happy gear window"].all()
+    assert out.loc[df["elapsed_time_s"].between(10, 14), "Sad gear window"].all()
+    assert not bool(out.loc[df["elapsed_time_s"].eq(10), "Happy gear window"].iloc[0])
+    assert not bool(out.loc[df["elapsed_time_s"].eq(15), "Sad gear window"].iloc[0])
+    assert out.loc[df["elapsed_time_s"].between(10, 14), "Gear window classification"].eq("Sad gear").all()
