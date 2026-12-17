@@ -543,69 +543,99 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
 def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     st.subheader("5-second sad gear vs happy gear")
     st.caption(
-        "Sad gear = the 5.0 s immediately before each confirmed gear shift. Happy gear = the 5.0 s immediately before each grade change. "
-        "Each event is averaged first, then the event-level means are summarized. Results are split into increasing grade, decreasing grade, and the whole trial."
+        "Happy gear = the final 5.0 s immediately before each grade change, representing the settled end of that grade stage. "
+        "Sad gear = the 5.0 s immediately before the first confirmed shift in a shift-decision cluster. "
+        "Any additional shifts within the next 10.0 s are grouped into that same decision, so corrective shifts do not create extra Sad windows."
     )
-    scopes = [
-        ("Increasing grade", "Increasing", "increasing"),
-        ("Decreasing grade", "Decreasing", "decreasing"),
-        ("Whole trial", "Whole trial", "whole"),
-    ]
-    scope_tabs = st.tabs([label for label, _scope, _slug in scopes])
-    for tab, (label, scope, slug) in zip(scope_tabs, scopes):
-        with tab:
-            summary = bad_happy_summary(df, window_s=5.0, scope=scope)
-            st.dataframe(summary, hide_index=True, width="stretch", column_config={
-                "Sad gear mean": st.column_config.NumberColumn(format="%.3f"),
-                "Sad gear SD": st.column_config.NumberColumn(format="%.3f"),
-                "Happy gear mean": st.column_config.NumberColumn(format="%.3f"),
-                "Happy gear SD": st.column_config.NumberColumn(format="%.3f"),
-                "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
-            })
-            sad = bad_gear_windows(df, window_s=5.0, scope=scope)
-            happy = happy_gear_windows(df, window_s=5.0, scope=scope)
 
-            d1, d2 = st.columns(2)
-            if not summary.empty:
-                d1.download_button(
-                    "Download Sad/Happy summary CSV",
-                    summary.to_csv(index=False).encode("utf-8"),
-                    f"sad_happy_summary_{slug}.csv",
+    scope_map = {
+        "Increasing grade": "Increasing",
+        "Decreasing grade": "Decreasing",
+        "Whole trial": "Whole trial",
+    }
+    selected_label = st.selectbox(
+        "Grade section",
+        list(scope_map),
+        index=2,
+        key=f"{key_prefix}_sad_happy_scope",
+        help="Choose increasing grade, decreasing grade, or the whole trial for this single FIT file.",
+    )
+    scope = scope_map[selected_label]
+    slug = {"Increasing": "increasing", "Decreasing": "decreasing", "Whole trial": "whole"}[scope]
+
+    summary = bad_happy_summary(df, window_s=5.0, scope=scope, cluster_s=10.0)
+    st.dataframe(summary, hide_index=True, width="stretch", column_config={
+        "Sad gear mean": st.column_config.NumberColumn(format="%.3f"),
+        "Sad gear SD": st.column_config.NumberColumn(format="%.3f"),
+        "Happy gear mean": st.column_config.NumberColumn(format="%.3f"),
+        "Happy gear SD": st.column_config.NumberColumn(format="%.3f"),
+        "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
+    })
+    sad = bad_gear_windows(df, window_s=5.0, scope=scope, cluster_s=10.0)
+    happy = happy_gear_windows(df, window_s=5.0, scope=scope)
+
+    d1, d2, d3 = st.columns(3)
+    if not summary.empty:
+        d1.download_button(
+            "Download selected summary CSV",
+            summary.to_csv(index=False).encode("utf-8"),
+            f"sad_happy_summary_{slug}.csv",
+            "text/csv",
+            key=f"{key_prefix}_sad_happy_summary_{slug}_csv",
+        )
+    d2.download_button(
+        "Download selected tables Excel",
+        tables_excel_bytes(
+            {"Summary": summary, "Sad gear events": sad, "Happy gear events": happy},
+            title=f"Sad vs Happy gear - {selected_label}",
+        ),
+        f"sad_happy_tables_{slug}.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key=f"{key_prefix}_sad_happy_{slug}_xlsx",
+    )
+
+    all_phase_tables: dict[str, pd.DataFrame] = {}
+    for phase_label, phase_scope, short in [
+        ("Increasing", "Increasing", "Inc"),
+        ("Decreasing", "Decreasing", "Dec"),
+        ("Whole trial", "Whole trial", "Whole"),
+    ]:
+        all_phase_tables[f"{short} Summary"] = bad_happy_summary(df, window_s=5.0, scope=phase_scope, cluster_s=10.0)
+        all_phase_tables[f"{short} Sad events"] = bad_gear_windows(df, window_s=5.0, scope=phase_scope, cluster_s=10.0)
+        all_phase_tables[f"{short} Happy events"] = happy_gear_windows(df, window_s=5.0, scope=phase_scope)
+    d3.download_button(
+        "Download all 3 sections Excel",
+        tables_excel_bytes(all_phase_tables, title="Sad vs Happy gear - all grade sections"),
+        "sad_happy_all_grade_sections.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key=f"{key_prefix}_sad_happy_all_sections_xlsx",
+    )
+
+    c1, c2 = st.columns(2)
+    with c1:
+        with st.expander(f"Sad gear decisions ({len(sad)})", expanded=False):
+            st.caption("Each row is one rider decision. Later corrective shifts within 10 s of the first shift are grouped into that row.")
+            st.dataframe(sad, hide_index=True, width="stretch")
+            if not sad.empty:
+                st.download_button(
+                    "Download sad gear decision windows CSV",
+                    sad.to_csv(index=False).encode(),
+                    f"sad_gear_5s_windows_{slug}.csv",
                     "text/csv",
-                    key=f"{key_prefix}_sad_happy_summary_{slug}_csv",
+                    key=f"{key_prefix}_sad_{slug}_dl",
                 )
-            tables = {"Summary": summary, "Sad gear events": sad, "Happy gear events": happy}
-            d2.download_button(
-                "Download all Sad/Happy tables Excel",
-                tables_excel_bytes(tables, title=f"Sad vs Happy gear - {label}"),
-                f"sad_happy_tables_{slug}.xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                key=f"{key_prefix}_sad_happy_{slug}_xlsx",
-            )
-
-            c1, c2 = st.columns(2)
-            with c1:
-                with st.expander(f"Sad gear events ({len(sad)})", expanded=False):
-                    st.dataframe(sad, hide_index=True, width="stretch")
-                    if not sad.empty:
-                        st.download_button(
-                            "Download sad gear windows CSV",
-                            sad.to_csv(index=False).encode(),
-                            f"sad_gear_5s_windows_{slug}.csv",
-                            "text/csv",
-                            key=f"{key_prefix}_sad_{slug}_dl",
-                        )
-            with c2:
-                with st.expander(f"Happy gear events ({len(happy)})", expanded=False):
-                    st.dataframe(happy, hide_index=True, width="stretch")
-                    if not happy.empty:
-                        st.download_button(
-                            "Download happy gear windows CSV",
-                            happy.to_csv(index=False).encode(),
-                            f"happy_gear_5s_windows_{slug}.csv",
-                            "text/csv",
-                            key=f"{key_prefix}_happy_{slug}_dl",
-                        )
+    with c2:
+        with st.expander(f"Happy gear stage-end windows ({len(happy)})", expanded=False):
+            st.caption("Each row is the final 5 s before the next grade change.")
+            st.dataframe(happy, hide_index=True, width="stretch")
+            if not happy.empty:
+                st.download_button(
+                    "Download happy gear windows CSV",
+                    happy.to_csv(index=False).encode(),
+                    f"happy_gear_5s_windows_{slug}.csv",
+                    "text/csv",
+                    key=f"{key_prefix}_happy_{slug}_dl",
+                )
 
 def raw_export(df: pd.DataFrame) -> pd.DataFrame:
     cols = [c for c in DISPLAY_COLUMNS if c in df.columns]
@@ -1257,7 +1287,7 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Same 5-second definitions as the single-file view, split into increasing grade, decreasing grade, and the whole trial for each condition.")
+        st.caption("Happy = final 5 s before each grade change. Sad = final 5 s before the first shift in each decision cluster; later shifts within 10 s are grouped into that same decision. Results are split by grade phase for each condition.")
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),
@@ -1266,12 +1296,12 @@ def compare_mode() -> None:
         scope_tabs = st.tabs([label for label, _scope, _slug in scopes])
         for scope_tab, (label, scope, slug) in zip(scope_tabs, scopes):
             with scope_tab:
-                bh = compare_bad_happy(analyses, window_s=5.0, scope=scope)
+                bh = compare_bad_happy(analyses, window_s=5.0, scope=scope, cluster_s=10.0)
                 st.dataframe(bh, hide_index=True, width="stretch")
                 sad_parts = []
                 happy_parts = []
                 for condition, condition_df in analyses.items():
-                    sad_part = bad_gear_windows(condition_df, window_s=5.0, scope=scope)
+                    sad_part = bad_gear_windows(condition_df, window_s=5.0, scope=scope, cluster_s=10.0)
                     happy_part = happy_gear_windows(condition_df, window_s=5.0, scope=scope)
                     if not sad_part.empty:
                         sad_part.insert(0, "Condition", condition)

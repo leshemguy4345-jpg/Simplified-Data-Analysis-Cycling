@@ -118,3 +118,15 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Multi-file Excel exports chart each selected variable with one series per condition.
 - Added `xlsxwriter` as the workbook/chart export dependency.
 - Full regression suite: 88 tests passing.
+
+
+## Sad decision clusters + visible Excel grade axis
+- Corrected Sad gear to represent the 5 s before the **first shift decision**, not the 5 s before every corrective shift.
+- Confirmed shifts within 10 s of the first shift are grouped into one Sad decision.
+- Added `Shifts in decision cluster`, `Additional shifts grouped`, and cluster timing fields to Sad event tables.
+- Happy gear remains the final 5 s before each grade change.
+- Replaced the single-file phase tabs with a Grade section selector: Increasing grade, Decreasing grade, or Whole trial.
+- Added one Excel download containing all three phase summaries and event tables.
+- Fixed Excel graph grade labels by allowing the chart to plot the hidden grade-axis helper column.
+- Raw-data Sad/Happy highlighting now uses the corrected clustered Sad decisions.
+- Full simplified regression suite: 100 tests passing.

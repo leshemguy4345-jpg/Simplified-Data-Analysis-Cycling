@@ -92,3 +92,14 @@ Excel downloads reproduce the website graph style for every requested pair: soli
 - Single-file and multi-file **Folded comparison** views now provide graph-data CSV downloads and Excel downloads containing the folded chart.
 - Each Increasing grade, Decreasing grade, and Whole trial **Sad vs Happy** view can be downloaded as a formatted Excel workbook with separate Summary, Sad gear events, and Happy gear events sheets. Event-level CSV downloads remain available.
 - The Raw data tab now includes **Sad gear window**, **Happy gear window**, and **Gear window classification** audit columns. Happy-window samples are highlighted green and Sad-window samples red on screen and in the highlighted Excel download. If a sample belongs to both windows, red row highlighting takes precedence while both flags remain TRUE.
+
+
+## Sad/Happy decision-cluster correction and grade-axis export fix
+- Sad gear now uses the 5 s immediately before the first shift in a rider decision cluster.
+- Additional confirmed shifts within 10 s of that first shift are grouped into the same decision and do not create additional Sad windows.
+- Sad event tables show how many corrective shifts were grouped into each decision.
+- Happy gear remains the final 5 s before each grade change, the settled end of the current grade stage.
+- Single-file Sad/Happy analysis now has a Grade section selector for Increasing grade, Decreasing grade, or Whole trial.
+- A single Excel download can contain all three grade sections together.
+- Excel graph exports explicitly include hidden grade-label helper data so the 0% -> 6% -> 0% grade labels are visible on the X-axis.
+- Raw-data red/green audit highlighting follows the corrected decision-cluster Sad windows.
