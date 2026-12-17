@@ -12,7 +12,7 @@ from src.calculations import add_derived_variables
 from src.fit_parser import parse_fit_upload
 from src.folded import folded_difference_table, folded_stage_summary
 from src.exporters import comparison_graph_export_frame, graph_excel_bytes, raw_data_excel_bytes, single_graph_export_frame, tables_excel_bytes
-from src.gear_windows import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, bad_happy_summary, compare_bad_happy, gear_window_membership
+from gear_windows_clustered import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, bad_happy_summary, compare_bad_happy, gear_window_membership
 from src.gearing import straight_block_teeth
 from src.interactive import section_metadata, section_summary, selected_section
 from src.multifile import add_stage_progress, stage_statistics
