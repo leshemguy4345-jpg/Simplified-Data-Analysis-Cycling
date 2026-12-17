@@ -136,3 +136,40 @@ def test_sample_level_membership_matches_same_five_second_windows():
     assert not bool(out.loc[df["elapsed_time_s"].eq(10), "Happy gear window"].iloc[0])
     assert not bool(out.loc[df["elapsed_time_s"].eq(15), "Sad gear window"].iloc[0])
     assert out.loc[df["elapsed_time_s"].between(10, 14), "Gear window classification"].eq("Sad gear").all()
+
+
+def test_sad_gear_groups_corrective_shifts_within_ten_seconds_of_first_shift():
+    df = _df().copy()
+    # First decision at 15 s, followed by corrective shifts at 18 and 23 s.
+    # All are within 10 s of the first shift, so only the 15 s event is Sad.
+    for idx in [18, 23]:
+        df.loc[idx, "gear_shift"] = True
+        df.loc[idx, "shift_time_s"] = float(idx)
+        df.loc[idx, "gear_shift_direction"] = "Easier"
+        df.loc[idx, "gear_from"] = "41 x 20"
+        df.loc[idx, "gear_to"] = "41 x 21"
+    out = bad_gear_windows(df, window_s=5.0)
+    assert len(out) == 1
+    assert out.loc[0, "Event time (s)"] == 15.0
+    assert out.loc[0, "Shifts in decision cluster"] == 3
+    assert out.loc[0, "Additional shifts grouped"] == 2
+    assert np.isclose(out.loc[0, "Cadence"], 92.0)
+
+
+def test_sad_gear_starts_new_decision_after_ten_second_cluster_window():
+    df = _df().copy()
+    df.loc[18, "gear_shift"] = True
+    df.loc[18, "shift_time_s"] = 18.0
+    df.loc[26 % len(df), "gear_shift"] = False  # keep source frame length unchanged
+    # Extend the frame so a later shift can sit outside the 10 s decision window.
+    extra = df.iloc[[-1]].copy()
+    extra["elapsed_time_s"] = 26.0
+    extra["cadence"] = 106.0
+    extra["gear_shift"] = True
+    extra["shift_time_s"] = 26.0
+    extra["gear_shift_direction"] = "Easier"
+    extra["gear_from"] = "41 x 20"
+    extra["gear_to"] = "41 x 21"
+    df = pd.concat([df, extra], ignore_index=True)
+    out = bad_gear_windows(df, window_s=5.0)
+    assert out["Event time (s)"].tolist() == [15.0, 26.0]

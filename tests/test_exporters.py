@@ -227,3 +227,19 @@ def test_folded_style_export_can_chart_two_phase_series_on_grade_axis():
     charts = _chart_xml(payload)
     assert len(charts) == 1
     assert charts[0].count("<c:ser>") == 2
+
+
+def test_grade_axis_chart_explicitly_includes_hidden_helper_labels():
+    data = single_graph_export_frame(
+        sample_df(),
+        {"Cadence (rpm)": "cadence", "Power (W)": "power"},
+    )
+    payload = graph_excel_bytes(
+        data,
+        ["Cadence (rpm)", "Power (W)"],
+        title="Visible grade axis test",
+        x_column="Grade (%)",
+    )
+    xml = _chart_xml(payload)[0]
+    # XlsxWriter omits plotVisOnly when hidden source cells should still plot.
+    assert 'plotVisOnly' not in xml
