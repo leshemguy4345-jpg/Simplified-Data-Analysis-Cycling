@@ -282,6 +282,10 @@ def graph_excel_bytes(
 
     for chart_idx, (left_var, right_var) in enumerate(pairs):
         chart = workbook.add_chart({"type": "line"})
+        if x_column == "Grade (%)":
+            # The grade-axis helper column is hidden to keep the Graph Data sheet tidy.
+            # Excel otherwise hides chart categories sourced from hidden cells.
+            chart.show_hidden_data()
         left_idx = col_index[left_var]
         right_idx = col_index[right_var] if right_var else None
 

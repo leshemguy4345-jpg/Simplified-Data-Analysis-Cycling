@@ -66,37 +66,82 @@ def _filter_scope(events: pd.DataFrame, scope: str | None) -> pd.DataFrame:
     return events.loc[events["Phase"].astype("string").eq(phase)].copy()
 
 
+def shift_decision_clusters(df: pd.DataFrame, cluster_s: float = 10.0) -> pd.DataFrame:
+    """Return the first shift from each rider decision cluster.
+
+    The first confirmed shift starts a decision cluster. Any additional confirmed
+    shifts occurring within ``cluster_s`` seconds of that first shift are treated
+    as corrective shifts from the same decision and are not separate Sad events.
+    A new Sad event starts only after that first-shift window has elapsed.
+    """
+    if "gear_shift" not in df.columns or "elapsed_time_s" not in df.columns:
+        return pd.DataFrame()
+
+    shifts = df.loc[df["gear_shift"].fillna(False).astype(bool)].copy()
+    if shifts.empty:
+        return pd.DataFrame()
+
+    event_time = pd.to_numeric(shifts.get("shift_time_s"), errors="coerce") if "shift_time_s" in shifts.columns else pd.Series(np.nan, index=shifts.index)
+    fallback = _numeric(shifts, "elapsed_time_s")
+    shifts["__event_time"] = event_time.where(event_time.notna(), fallback)
+    shifts = shifts.loc[np.isfinite(shifts["__event_time"])].sort_values("__event_time").copy()
+    if shifts.empty:
+        return pd.DataFrame()
+
+    cluster_ids: list[int] = []
+    cluster_id = -1
+    cluster_start = -np.inf
+    for t in shifts["__event_time"].to_numpy(dtype=float):
+        if cluster_id < 0 or t > cluster_start + float(cluster_s):
+            cluster_id += 1
+            cluster_start = float(t)
+        cluster_ids.append(cluster_id)
+    shifts["__cluster_id"] = cluster_ids
+
+    rows: list[pd.Series] = []
+    for _, group in shifts.groupby("__cluster_id", sort=True):
+        first = group.iloc[0].copy()
+        first["__cluster_shift_count"] = int(len(group))
+        first["__cluster_end_time"] = float(group["__event_time"].max())
+        first["__suppressed_shifts"] = int(max(0, len(group) - 1))
+        rows.append(first)
+    return pd.DataFrame(rows).reset_index(drop=True)
+
+
 def bad_gear_windows(
     df: pd.DataFrame,
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
+    cluster_s: float = 10.0,
 ) -> pd.DataFrame:
-    """One row per confirmed shift, using the preceding window as the 'sad gear' period."""
+    """One Sad event per shift decision cluster.
+
+    Sad gear is the mean of the ``window_s`` seconds immediately before the
+    *first* confirmed shift in a decision cluster. Later corrective shifts within
+    ``cluster_s`` seconds of that first shift are grouped into the same decision.
+    """
     variables = CORE_VARIABLES if variables is None else variables
-    if "gear_shift" not in df.columns or "elapsed_time_s" not in df.columns:
-        return pd.DataFrame()
-    shift_rows = df.loc[df["gear_shift"].fillna(False).astype(bool)].copy()
+    shift_rows = shift_decision_clusters(df, cluster_s=cluster_s)
     if shift_rows.empty:
         return pd.DataFrame()
 
     rows: list[dict[str, object]] = []
-    for _idx, event in shift_rows.iterrows():
-        event_time = pd.to_numeric(
-            pd.Series([event.get("shift_time_s", event.get("elapsed_time_s"))]),
-            errors="coerce",
-        ).iloc[0]
-        if not np.isfinite(event_time):
-            continue
-        means, n_samples = _window_means(df, float(event_time), window_s, variables)
+    for _, event in shift_rows.iterrows():
+        event_time = float(event["__event_time"])
+        means, n_samples = _window_means(df, event_time, window_s, variables)
         phase = event.get("grade_phase", pd.NA)
         row: dict[str, object] = {
             "Event": "Sad gear",
             "Phase": phase,
-            "Event time (s)": float(event_time),
-            "Window start (s)": float(event_time) - float(window_s),
-            "Window end (s)": float(event_time),
+            "Event time (s)": event_time,
+            "Window start (s)": event_time - float(window_s),
+            "Window end (s)": event_time,
             "Samples": n_samples,
+            "Decision cluster (s)": float(cluster_s),
+            "Shifts in decision cluster": int(event.get("__cluster_shift_count", 1)),
+            "Additional shifts grouped": int(event.get("__suppressed_shifts", 0)),
+            "Last shift in cluster (s)": float(event.get("__cluster_end_time", event_time)),
             "Shift direction": event.get("gear_shift_direction", pd.NA),
             "Gear from": event.get("gear_from", pd.NA),
             "Gear to": event.get("gear_to", pd.NA),
@@ -144,7 +189,12 @@ def happy_gear_windows(
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
 ) -> pd.DataFrame:
-    """One row per grade change, using the preceding window as the 'happy gear' period."""
+    """One Happy event per grade change, using the final steady-state 5 seconds.
+
+    Happy gear is the immediate ``window_s`` seconds before each grade change.
+    In this protocol that is the end of the current grade stage, when the rider
+    has had the longest time to settle into the chosen gear.
+    """
     variables = CORE_VARIABLES if variables is None else variables
     changes = grade_change_times(df)
     if changes.empty:
@@ -175,10 +225,11 @@ def bad_happy_summary(
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
+    cluster_s: float = 10.0,
 ) -> pd.DataFrame:
-    """Summary across event-level window means for sad vs happy gear periods."""
+    """Summary across event-level Sad and Happy window means."""
     variables = CORE_VARIABLES if variables is None else variables
-    bad = bad_gear_windows(df, window_s=window_s, variables=variables, scope=scope)
+    bad = bad_gear_windows(df, window_s=window_s, variables=variables, scope=scope, cluster_s=cluster_s)
     happy = happy_gear_windows(df, window_s=window_s, variables=variables, scope=scope)
     rows: list[dict[str, object]] = []
     for label, (_column, units) in variables.items():
@@ -202,13 +253,8 @@ def bad_happy_summary(
     return pd.DataFrame(rows)
 
 
-
-def gear_window_membership(df: pd.DataFrame, window_s: float = 5.0) -> pd.DataFrame:
-    """Return sample-level Sad/Happy membership for raw-data auditing.
-
-    A sample belongs to a window when its elapsed time is in
-    [event_time - window_s, event_time), matching the event-window means.
-    """
+def gear_window_membership(df: pd.DataFrame, window_s: float = 5.0, cluster_s: float = 10.0) -> pd.DataFrame:
+    """Return sample-level Sad/Happy membership for raw-data auditing."""
     out = pd.DataFrame(index=df.index)
     out["Sad gear window"] = False
     out["Happy gear window"] = False
@@ -218,7 +264,7 @@ def gear_window_membership(df: pd.DataFrame, window_s: float = 5.0) -> pd.DataFr
         return out
 
     elapsed = _numeric(df, "elapsed_time_s")
-    sad_events = bad_gear_windows(df, window_s=window_s, variables={})
+    sad_events = bad_gear_windows(df, window_s=window_s, variables={}, cluster_s=cluster_s)
     happy_events = happy_gear_windows(df, window_s=window_s, variables={})
 
     for events, column in ((sad_events, "Sad gear window"), (happy_events, "Happy gear window")):
@@ -241,16 +287,18 @@ def gear_window_membership(df: pd.DataFrame, window_s: float = 5.0) -> pd.DataFr
     )
     return out
 
+
 def compare_bad_happy(
     analyses: Mapping[str, pd.DataFrame],
     window_s: float = 5.0,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
+    cluster_s: float = 10.0,
 ) -> pd.DataFrame:
     """Long summary table for multiple uploaded conditions."""
     frames: list[pd.DataFrame] = []
     for condition, df in analyses.items():
-        s = bad_happy_summary(df, window_s=window_s, variables=variables, scope=scope)
+        s = bad_happy_summary(df, window_s=window_s, variables=variables, scope=scope, cluster_s=cluster_s)
         if s.empty:
             continue
         s.insert(0, "Condition", condition)
