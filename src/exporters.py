@@ -315,8 +315,10 @@ def graph_excel_bytes(
                 "name": "Grade (%)",
                 "label_position": "low",
                 "major_tick_mark": "none",
+                "interval_unit": 1,
+                "interval_tick": 1,
                 "line": {"color": "#888888", "width": 1},
-                "num_font": {"color": "#333333"},
+                "num_font": {"color": "#333333", "size": 10},
                 "name_font": {"color": "#333333", "bold": True},
             })
         else:
@@ -334,6 +336,139 @@ def graph_excel_bytes(
         chart.set_plotarea({"fill": {"color": "#FFFFFF"}, "border": {"color": "#D9D9D9"}})
         chart.set_size({"width": 900, "height": 460})
         charts_ws.insert_chart(7 + len(pairs) + chart_idx * 24, 0, chart)
+
+    workbook.close()
+    return output.getvalue()
+
+
+def tables_excel_bytes(tables: Mapping[str, pd.DataFrame], *, title: str | None = None) -> bytes:
+    """Create a simple formatted workbook containing one worksheet per table."""
+    import xlsxwriter
+
+    output = BytesIO()
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    header_fmt = workbook.add_format({
+        "bold": True,
+        "font_color": "white",
+        "bg_color": "#1F4E78",
+        "border": 1,
+        "align": "center",
+    })
+    title_fmt = workbook.add_format({"bold": True, "font_size": 14})
+    num_fmt = workbook.add_format({"num_format": "0.000"})
+
+    used_names: set[str] = set()
+    for table_name, frame in tables.items():
+        base = str(table_name or "Table")[:31]
+        sheet_name = base
+        counter = 2
+        while sheet_name in used_names:
+            suffix = f" {counter}"
+            sheet_name = (base[: 31 - len(suffix)] + suffix)[:31]
+            counter += 1
+        used_names.add(sheet_name)
+
+        ws = workbook.add_worksheet(sheet_name)
+        row_offset = 0
+        if title:
+            ws.write(0, 0, title, title_fmt)
+            row_offset = 2
+
+        data = frame.copy()
+        columns = list(data.columns)
+        for col_idx, name in enumerate(columns):
+            ws.write(row_offset, col_idx, name, header_fmt)
+        for row_idx, row in enumerate(data.itertuples(index=False, name=None), start=row_offset + 1):
+            for col_idx, value in enumerate(row):
+                clean = _excel_safe(value)
+                if isinstance(clean, float):
+                    ws.write_number(row_idx, col_idx, clean, num_fmt)
+                elif isinstance(clean, int):
+                    ws.write_number(row_idx, col_idx, clean)
+                elif clean is None:
+                    ws.write_blank(row_idx, col_idx, None)
+                else:
+                    ws.write(row_idx, col_idx, clean)
+        ws.freeze_panes(row_offset + 1, 0)
+        if len(data) and columns:
+            ws.autofilter(row_offset, 0, row_offset + len(data), len(columns) - 1)
+        for col_idx, name in enumerate(columns):
+            values = data[name].astype("string").fillna("") if name in data.columns else pd.Series(dtype="string")
+            max_len = max([len(str(name))] + [len(str(v)) for v in values.head(200)]) if len(values) else len(str(name))
+            ws.set_column(col_idx, col_idx, min(max(max_len + 2, 12), 30))
+
+    if not used_names:
+        workbook.add_worksheet("Tables")
+    workbook.close()
+    return output.getvalue()
+
+
+def raw_data_excel_bytes(data: pd.DataFrame, *, title: str = "Cycling FIT Lab Simple raw data") -> bytes:
+    """Create a raw-data workbook with sample-level Sad/Happy window highlighting."""
+    import xlsxwriter
+
+    output = BytesIO()
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+    ws = workbook.add_worksheet("Raw Data")
+
+    title_fmt = workbook.add_format({"bold": True, "font_size": 14})
+    note_fmt = workbook.add_format({"font_color": "#666666", "italic": True})
+    header_fmt = workbook.add_format({
+        "bold": True,
+        "font_color": "white",
+        "bg_color": "#1F4E78",
+        "border": 1,
+        "align": "center",
+    })
+    normal_num = workbook.add_format({"num_format": "0.000"})
+    happy_fmt = workbook.add_format({"bg_color": "#D9EAD3"})
+    happy_num = workbook.add_format({"bg_color": "#D9EAD3", "num_format": "0.000"})
+    sad_fmt = workbook.add_format({"bg_color": "#F4CCCC"})
+    sad_num = workbook.add_format({"bg_color": "#F4CCCC", "num_format": "0.000"})
+    happy_flag_fmt = workbook.add_format({"bg_color": "#B6D7A8", "bold": True})
+    sad_flag_fmt = workbook.add_format({"bg_color": "#E6B8AF", "bold": True})
+
+    ws.write("A1", title, title_fmt)
+    ws.write("A2", "Happy gear window samples are green. Sad gear window samples are red. If a sample belongs to both, red row highlighting takes precedence and both flag columns remain TRUE.", note_fmt)
+
+    start_row = 3
+    columns = list(data.columns)
+    for col_idx, name in enumerate(columns):
+        ws.write(start_row, col_idx, name, header_fmt)
+
+    sad_col = columns.index("Sad gear window") if "Sad gear window" in columns else None
+    happy_col = columns.index("Happy gear window") if "Happy gear window" in columns else None
+
+    for data_idx, row in enumerate(data.itertuples(index=False, name=None), start=start_row + 1):
+        sad = bool(row[sad_col]) if sad_col is not None and row[sad_col] is not None else False
+        happy = bool(row[happy_col]) if happy_col is not None and row[happy_col] is not None else False
+        row_fmt = sad_fmt if sad else happy_fmt if happy else None
+        row_num_fmt = sad_num if sad else happy_num if happy else normal_num
+        for col_idx, value in enumerate(row):
+            clean = _excel_safe(value)
+            cell_fmt = row_fmt
+            if col_idx == sad_col and sad:
+                cell_fmt = sad_flag_fmt
+            elif col_idx == happy_col and happy:
+                cell_fmt = happy_flag_fmt
+            if isinstance(clean, float):
+                ws.write_number(data_idx, col_idx, clean, row_num_fmt if cell_fmt == row_fmt else cell_fmt)
+            elif isinstance(clean, int) and not isinstance(clean, bool):
+                ws.write_number(data_idx, col_idx, clean, cell_fmt)
+            elif isinstance(clean, bool):
+                ws.write_boolean(data_idx, col_idx, clean, cell_fmt)
+            elif clean is None:
+                ws.write_blank(data_idx, col_idx, None, cell_fmt)
+            else:
+                ws.write(data_idx, col_idx, clean, cell_fmt)
+
+    ws.freeze_panes(start_row + 1, 0)
+    if len(data) and columns:
+        ws.autofilter(start_row, 0, start_row + len(data), len(columns) - 1)
+    for col_idx, name in enumerate(columns):
+        values = data[name].astype("string").fillna("") if name in data.columns else pd.Series(dtype="string")
+        max_len = max([len(str(name))] + [len(str(v)) for v in values.head(250)]) if len(values) else len(str(name))
+        ws.set_column(col_idx, col_idx, min(max(max_len + 2, 11), 28))
 
     workbook.close()
     return output.getvalue()

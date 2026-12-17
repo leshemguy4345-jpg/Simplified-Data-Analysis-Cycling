@@ -202,6 +202,45 @@ def bad_happy_summary(
     return pd.DataFrame(rows)
 
 
+
+def gear_window_membership(df: pd.DataFrame, window_s: float = 5.0) -> pd.DataFrame:
+    """Return sample-level Sad/Happy membership for raw-data auditing.
+
+    A sample belongs to a window when its elapsed time is in
+    [event_time - window_s, event_time), matching the event-window means.
+    """
+    out = pd.DataFrame(index=df.index)
+    out["Sad gear window"] = False
+    out["Happy gear window"] = False
+
+    if "elapsed_time_s" not in df.columns:
+        out["Gear window classification"] = ""
+        return out
+
+    elapsed = _numeric(df, "elapsed_time_s")
+    sad_events = bad_gear_windows(df, window_s=window_s, variables={})
+    happy_events = happy_gear_windows(df, window_s=window_s, variables={})
+
+    for events, column in ((sad_events, "Sad gear window"), (happy_events, "Happy gear window")):
+        if events.empty:
+            continue
+        mask = pd.Series(False, index=df.index)
+        for _, event in events.iterrows():
+            start = pd.to_numeric(pd.Series([event.get("Window start (s)")]), errors="coerce").iloc[0]
+            end = pd.to_numeric(pd.Series([event.get("Window end (s)")]), errors="coerce").iloc[0]
+            if np.isfinite(start) and np.isfinite(end):
+                mask |= elapsed.ge(float(start)) & elapsed.lt(float(end))
+        out[column] = mask.fillna(False).astype(bool)
+
+    sad = out["Sad gear window"]
+    happy = out["Happy gear window"]
+    out["Gear window classification"] = np.select(
+        [sad & happy, sad, happy],
+        ["Sad + Happy", "Sad gear", "Happy gear"],
+        default="",
+    )
+    return out
+
 def compare_bad_happy(
     analyses: Mapping[str, pd.DataFrame],
     window_s: float = 5.0,
