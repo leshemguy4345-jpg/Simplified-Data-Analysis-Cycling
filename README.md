@@ -86,3 +86,9 @@ The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 ->
 
 ### Excel graph export
 Excel downloads reproduce the website graph style for every requested pair: solid primary-axis line, dashed secondary-axis line, grade labels in protocol order, and the same padded Y-axis limits used on the website. Multi-file exports keep condition colors consistent across both axes.
+
+### Audit and download improvements
+- Excel graph downloads can use **Grade (%)** on the X-axis (default) or elapsed time. Grade mode preserves the 0 -> 6 -> 0 protocol sequence.
+- Single-file and multi-file **Folded comparison** views now provide graph-data CSV downloads and Excel downloads containing the folded chart.
+- Each Increasing grade, Decreasing grade, and Whole trial **Sad vs Happy** view can be downloaded as a formatted Excel workbook with separate Summary, Sad gear events, and Happy gear events sheets. Event-level CSV downloads remain available.
+- The Raw data tab now includes **Sad gear window**, **Happy gear window**, and **Gear window classification** audit columns. Happy-window samples are highlighted green and Sad-window samples red on screen and in the highlighted Excel download. If a sample belongs to both windows, red row highlighting takes precedence while both flags remain TRUE.

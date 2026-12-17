@@ -1,3 +1,12 @@
+## Grade-axis, folded, Sad/Happy, and highlighted raw-data downloads
+- Added an Excel chart X-axis selector with **Grade (%)** as the default so downloaded charts can show the protocol grade sequence directly.
+- Forced Excel grade-axis labels to use every category position, preserving visible 0 -> 6 -> 0 stage labels.
+- Added CSV and Excel-with-chart downloads for single-file and multi-file Folded comparison graphs.
+- Added formatted Excel downloads for Sad/Happy tables, with separate Summary, Sad gear events, and Happy gear events sheets for each phase scope.
+- Added multi-file Sad and Happy event-table downloads in addition to the summary.
+- Added sample-level Sad/Happy audit flags to Raw data. Happy samples are green and Sad samples red in the Streamlit raw table and highlighted Excel export.
+- Full regression suite: 97 tests passing.
+
 ## Crank angular velocity on main graphs
 - Added **Crank angular velocity (rad/s)** to the left- and right-axis variable dropdowns on the Single FIT main graph.
 - Added the same option to the multi-file Compare traces graph.

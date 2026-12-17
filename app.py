@@ -11,8 +11,8 @@ import streamlit as st
 from src.calculations import add_derived_variables
 from src.fit_parser import parse_fit_upload
 from src.folded import folded_difference_table, folded_stage_summary
-from src.exporters import comparison_graph_export_frame, graph_excel_bytes, single_graph_export_frame
-from src.gear_windows import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, bad_happy_summary, compare_bad_happy
+from src.exporters import comparison_graph_export_frame, graph_excel_bytes, raw_data_excel_bytes, single_graph_export_frame, tables_excel_bytes
+from src.gear_windows import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, bad_happy_summary, compare_bad_happy, gear_window_membership
 from src.gearing import straight_block_teeth
 from src.interactive import section_metadata, section_summary, selected_section
 from src.multifile import add_stage_progress, stage_statistics
@@ -473,6 +473,24 @@ def folded_trace(data: pd.DataFrame, variable: str, condition: str | None = None
     return out.sort_values(["Condition", "Phase", "folded_grade_x"]).reset_index(drop=True)
 
 
+def _folded_export_frame(trace: pd.DataFrame, variable_label: str, variable: str) -> pd.DataFrame:
+    """Long-form folded trace used by CSV and Excel chart downloads."""
+    if trace.empty:
+        return pd.DataFrame()
+    out = pd.DataFrame({
+        "Series": trace.get("Series", trace.get("Phase", pd.Series("Ride", index=trace.index))).astype(str),
+        "Phase": trace.get("Phase", pd.Series(pd.NA, index=trace.index)).astype("string"),
+        "Time (s)": pd.to_numeric(trace.get("elapsed_time_s"), errors="coerce"),
+        "Grade (%)": pd.to_numeric(trace.get("stage_grade_percent"), errors="coerce"),
+        "Stage": pd.to_numeric(trace.get("stage_number"), errors="coerce"),
+        "Folded grade position (%)": pd.to_numeric(trace.get("folded_grade_x"), errors="coerce"),
+        variable_label: pd.to_numeric(trace.get(variable), errors="coerce"),
+    })
+    if "Condition" in trace.columns:
+        out.insert(0, "Condition", trace["Condition"].astype(str))
+    return out.reset_index(drop=True)
+
+
 def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     st.subheader("Folded comparison")
     st.caption("Increasing grade stays in its original order. Decreasing grade is flipped left-to-right so equivalent grades align.")
@@ -490,11 +508,37 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         tooltip=["Phase:N", alt.Tooltip("elapsed_time_s:Q", title="Time (s)", format=".1f"), alt.Tooltip("stage_grade_percent:Q", title="Grade (%)", format=".1f"), alt.Tooltip(f"{variable}:Q", format=".3f")],
     ).properties(height=430)
     st.altair_chart(chart, width="stretch")
+
+    folded_export = _folded_export_frame(trace, label, variable)
+    if not folded_export.empty:
+        c1, c2 = st.columns(2)
+        c1.download_button(
+            "Download folded graph data CSV",
+            folded_export.to_csv(index=False).encode("utf-8"),
+            "folded_graph_data.csv",
+            "text/csv",
+            key=f"{key_prefix}_fold_graph_csv",
+        )
+        excel = graph_excel_bytes(
+            folded_export,
+            [label],
+            title="Cycling FIT Lab Simple - Folded comparison",
+            x_column="Grade (%)",
+            condition_column="Series",
+            graph_pairs=[(label, None)],
+        )
+        c2.download_button(
+            "Download folded Excel with chart",
+            excel,
+            "folded_comparison_chart.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"{key_prefix}_fold_graph_xlsx",
+        )
+
     diff = folded_difference_table(df, variable)
     if not diff.empty:
         st.dataframe(diff, hide_index=True, width="stretch")
-        st.download_button("Download folded comparison CSV", diff.to_csv(index=False).encode(), "folded_comparison.csv", "text/csv", key=f"{key_prefix}_fold_dl")
-
+        st.download_button("Download folded comparison table CSV", diff.to_csv(index=False).encode(), "folded_comparison_table.csv", "text/csv", key=f"{key_prefix}_fold_table_dl")
 
 def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     st.subheader("5-second sad gear vs happy gear")
@@ -520,13 +564,32 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
             })
             sad = bad_gear_windows(df, window_s=5.0, scope=scope)
             happy = happy_gear_windows(df, window_s=5.0, scope=scope)
+
+            d1, d2 = st.columns(2)
+            if not summary.empty:
+                d1.download_button(
+                    "Download Sad/Happy summary CSV",
+                    summary.to_csv(index=False).encode("utf-8"),
+                    f"sad_happy_summary_{slug}.csv",
+                    "text/csv",
+                    key=f"{key_prefix}_sad_happy_summary_{slug}_csv",
+                )
+            tables = {"Summary": summary, "Sad gear events": sad, "Happy gear events": happy}
+            d2.download_button(
+                "Download all Sad/Happy tables Excel",
+                tables_excel_bytes(tables, title=f"Sad vs Happy gear - {label}"),
+                f"sad_happy_tables_{slug}.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key=f"{key_prefix}_sad_happy_{slug}_xlsx",
+            )
+
             c1, c2 = st.columns(2)
             with c1:
                 with st.expander(f"Sad gear events ({len(sad)})", expanded=False):
                     st.dataframe(sad, hide_index=True, width="stretch")
                     if not sad.empty:
                         st.download_button(
-                            "Download sad gear windows",
+                            "Download sad gear windows CSV",
                             sad.to_csv(index=False).encode(),
                             f"sad_gear_5s_windows_{slug}.csv",
                             "text/csv",
@@ -537,7 +600,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
                     st.dataframe(happy, hide_index=True, width="stretch")
                     if not happy.empty:
                         st.download_button(
-                            "Download happy gear windows",
+                            "Download happy gear windows CSV",
                             happy.to_csv(index=False).encode(),
                             f"happy_gear_5s_windows_{slug}.csv",
                             "text/csv",
@@ -546,7 +609,29 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
 
 def raw_export(df: pd.DataFrame) -> pd.DataFrame:
     cols = [c for c in DISPLAY_COLUMNS if c in df.columns]
-    return df[cols].copy()
+    out = df[cols].copy()
+    membership = gear_window_membership(df, window_s=5.0)
+    for column in ["Sad gear window", "Happy gear window", "Gear window classification"]:
+        out[column] = membership[column].reindex(out.index).values
+    audit_cols = ["Sad gear window", "Happy gear window", "Gear window classification"]
+    front = [c for c in ["elapsed_time_s", "stage_number", "stage_grade_percent", "grade_phase"] if c in out.columns]
+    rest = [c for c in out.columns if c not in front + audit_cols]
+    return out[front + audit_cols + rest]
+
+
+def _raw_export_style(frame: pd.DataFrame):
+    def highlight(row: pd.Series) -> list[str]:
+        sad = bool(row.get("Sad gear window", False))
+        happy = bool(row.get("Happy gear window", False))
+        if sad:
+            style = "background-color: #f4cccc"
+        elif happy:
+            style = "background-color: #d9ead3"
+        else:
+            style = ""
+        return [style] * len(row)
+
+    return frame.style.apply(highlight, axis=1)
 
 def _graph_export_variable_mapping(labels: list[str]) -> dict[str, str]:
     return {label: EXPORT_OPTIONS[label] for label in labels if label in EXPORT_OPTIONS}
@@ -649,6 +734,13 @@ def _single_graph_export_controls(
         "CSV contains the underlying rows for every variable used by any graph."
     )
     graph_pairs = _graph_pair_controls(default_labels, key_prefix)
+    x_axis = st.selectbox(
+        "Excel chart X-axis",
+        ["Grade (%)", "Time (s)"],
+        index=0,
+        key=f"{key_prefix}_excel_x_axis",
+        help="Grade (%) shows the 0 -> 6 -> 0 protocol sequence on the downloaded chart.",
+    )
     scope = st.radio(
         "Export range",
         ["Selected section", "Whole trial"],
@@ -677,7 +769,7 @@ def _single_graph_export_controls(
         export,
         labels,
         title=f"Cycling FIT Lab Simple - {scope}",
-        x_column="Grade (%)",
+        x_column=x_axis,
         graph_pairs=graph_pairs,
     )
     c2.download_button(
@@ -703,6 +795,13 @@ def _comparison_graph_export_controls(
         "and each condition is plotted on both variables. CSV contains all variables used by any graph."
     )
     graph_pairs = _graph_pair_controls(default_labels, key_prefix)
+    x_axis = st.selectbox(
+        "Excel chart X-axis",
+        ["Grade (%)", "Time (s)"],
+        index=0,
+        key=f"{key_prefix}_excel_x_axis",
+        help="Grade (%) shows the protocol grade sequence on the downloaded comparison chart.",
+    )
     scope = st.radio(
         "Export range",
         ["Selected section", "Whole trial"],
@@ -727,12 +826,11 @@ def _comparison_graph_export_controls(
         key=f"{key_prefix}_graph_csv",
         disabled=invalid_pair,
     )
-    x_column = "Grade (%)" if alignment.startswith("Stage") else "Time (s)"
     excel = graph_excel_bytes(
         export,
         labels,
         title=f"Cycling FIT Lab Simple comparison - {scope}",
-        x_column=x_column,
+        x_column=x_axis,
         condition_column="Condition",
         graph_pairs=graph_pairs,
     )
@@ -790,8 +888,21 @@ def single_mode() -> None:
         folded_section(df)
     with tabs[3]:
         export = raw_export(df)
-        st.dataframe(export, hide_index=True, width="stretch")
-        st.download_button("Download simplified processed CSV", export.to_csv(index=False).encode(), "cycling_fit_simple_analysis.csv", "text/csv")
+        st.caption("Happy gear samples are highlighted green and Sad gear samples red. If a sample belongs to both windows, red row highlighting takes precedence and both audit flags remain TRUE.")
+        st.dataframe(_raw_export_style(export), hide_index=True, width="stretch")
+        c1, c2 = st.columns(2)
+        c1.download_button(
+            "Download simplified processed CSV",
+            export.to_csv(index=False).encode(),
+            "cycling_fit_simple_analysis.csv",
+            "text/csv",
+        )
+        c2.download_button(
+            "Download highlighted raw data Excel",
+            raw_data_excel_bytes(export),
+            "cycling_fit_simple_analysis_highlighted.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
 
 
 def _compare_plot_frame(
@@ -1045,16 +1156,42 @@ def compare_folded(analyses: dict[str, pd.DataFrame]) -> None:
         tooltip=["Condition:N", "Phase:N", alt.Tooltip("elapsed_time_s:Q", title="Time (s)", format=".1f"), alt.Tooltip("stage_grade_percent:Q", title="Grade (%)", format=".1f"), alt.Tooltip(f"{variable}:Q", format=".3f")],
     ).properties(height=460)
     st.altair_chart(chart, width="stretch")
+
+    folded_export = _folded_export_frame(long, label, variable)
+    if not folded_export.empty:
+        c1, c2 = st.columns(2)
+        c1.download_button(
+            "Download folded graph data CSV",
+            folded_export.to_csv(index=False).encode("utf-8"),
+            "folded_multi_file_graph_data.csv",
+            "text/csv",
+            key="multi_fold_graph_csv",
+        )
+        excel = graph_excel_bytes(
+            folded_export,
+            [label],
+            title="Cycling FIT Lab Simple - Folded comparison across files",
+            x_column="Grade (%)",
+            condition_column="Series",
+            graph_pairs=[(label, None)],
+        )
+        c2.download_button(
+            "Download folded Excel with chart",
+            excel,
+            "folded_multi_file_chart.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="multi_fold_graph_xlsx",
+        )
+
     parts = []
     for condition, df in analyses.items():
-        s = folded_stage_summary(df, variable, duplicate_peak=True)
-        if not s.empty:
-            s.insert(0, "Condition", condition); parts.append(s)
+        summary = folded_stage_summary(df, variable, duplicate_peak=True)
+        if not summary.empty:
+            summary.insert(0, "Condition", condition); parts.append(summary)
     if parts:
         table = pd.concat(parts, ignore_index=True)
         st.dataframe(table, hide_index=True, width="stretch")
-        st.download_button("Download folded multi-file table", table.to_csv(index=False).encode(), "folded_multi_file.csv", "text/csv")
-
+        st.download_button("Download folded multi-file table CSV", table.to_csv(index=False).encode(), "folded_multi_file_table.csv", "text/csv")
 
 def compare_mode() -> None:
     st.header("Compare 2-3 FIT files")
@@ -1131,14 +1268,46 @@ def compare_mode() -> None:
             with scope_tab:
                 bh = compare_bad_happy(analyses, window_s=5.0, scope=scope)
                 st.dataframe(bh, hide_index=True, width="stretch")
+                sad_parts = []
+                happy_parts = []
+                for condition, condition_df in analyses.items():
+                    sad_part = bad_gear_windows(condition_df, window_s=5.0, scope=scope)
+                    happy_part = happy_gear_windows(condition_df, window_s=5.0, scope=scope)
+                    if not sad_part.empty:
+                        sad_part.insert(0, "Condition", condition)
+                        sad_parts.append(sad_part)
+                    if not happy_part.empty:
+                        happy_part.insert(0, "Condition", condition)
+                        happy_parts.append(happy_part)
+                sad_events = pd.concat(sad_parts, ignore_index=True) if sad_parts else pd.DataFrame()
+                happy_events = pd.concat(happy_parts, ignore_index=True) if happy_parts else pd.DataFrame()
+                d1, d2 = st.columns(2)
                 if not bh.empty:
-                    st.download_button(
-                        "Download multi-file sad/happy summary",
+                    d1.download_button(
+                        "Download multi-file Sad/Happy summary CSV",
                         bh.to_csv(index=False).encode(),
                         f"multi_file_sad_happy_{slug}.csv",
                         "text/csv",
                         key=f"multi_sad_happy_{slug}_dl",
                     )
+                d2.download_button(
+                    "Download all multi-file Sad/Happy tables Excel",
+                    tables_excel_bytes({"Summary": bh, "Sad gear events": sad_events, "Happy gear events": happy_events}, title=f"Multi-file Sad vs Happy - {label}"),
+                    f"multi_file_sad_happy_tables_{slug}.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    key=f"multi_sad_happy_{slug}_xlsx",
+                )
+                c1, c2 = st.columns(2)
+                with c1:
+                    with st.expander(f"Sad gear events ({len(sad_events)})", expanded=False):
+                        st.dataframe(sad_events, hide_index=True, width="stretch")
+                        if not sad_events.empty:
+                            st.download_button("Download multi-file sad gear windows CSV", sad_events.to_csv(index=False).encode(), f"multi_file_sad_windows_{slug}.csv", "text/csv", key=f"multi_sad_events_{slug}_csv")
+                with c2:
+                    with st.expander(f"Happy gear events ({len(happy_events)})", expanded=False):
+                        st.dataframe(happy_events, hide_index=True, width="stretch")
+                        if not happy_events.empty:
+                            st.download_button("Download multi-file happy gear windows CSV", happy_events.to_csv(index=False).encode(), f"multi_file_happy_windows_{slug}.csv", "text/csv", key=f"multi_happy_events_{slug}_csv")
     with tabs[2]:
         compare_folded(analyses)
 
