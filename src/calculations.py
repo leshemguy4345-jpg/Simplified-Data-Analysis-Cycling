@@ -6,7 +6,7 @@ import pandas as pd
 from src.stages import add_grade_and_stage_columns, DEFAULT_GRADE_STEP_PERCENT, DEFAULT_PEAK_GRADE_PERCENT, STAGE_DURATION_S
 from src.shifts import add_gear_shift_columns, detect_stable_gear_states
 from src.invariants import add_candidate_invariant_columns
-from src.gearing import match_nearest_gears, normalize_teeth
+from src.gearing import match_nearest_gears, match_stateful_gears, normalize_teeth
 
 
 # Reference radius for a 2075.3 mm wheel. It is no longer a hidden constant: unless a
@@ -181,6 +181,28 @@ def add_derived_variables(
         refine_boundaries=protocol_refine_boundaries,
         grade_lag_s=protocol_grade_lag_s,
     )
+
+    # Once protocol phase/grade are known, rematch the drivetrain as a sequence
+    # rather than treating each sample independently.  This prevents ambiguous
+    # near-equivalent ratios from making the inferred front chainring jump back
+    # and forth unrealistically.  Calls without stage metadata keep the original
+    # nearest-ratio behavior for backwards compatibility.
+    if (
+        chainring_teeth is not None
+        and cassette_teeth is not None
+        and "grade_phase" in out.columns
+        and "stage_grade_percent" in out.columns
+    ):
+        stateful_matches = match_stateful_gears(
+            raw_gear_ratio,
+            chainrings,
+            cassette,
+            grade_phase=out["grade_phase"],
+            stage_grade_percent=out["stage_grade_percent"],
+        )
+        for column in stateful_matches.columns:
+            out[column] = stateful_matches[column]
+        out["estimated_gear_ratio"] = out["matched_gear_ratio"]
 
     # Establish a robust gear state before calculating local baselines. This
     # prevents one-sample ratio chatter from repeatedly resetting the local
