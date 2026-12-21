@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from src.gear_windows import bad_gear_windows, happy_gear_windows, bad_happy_summary
+from src.gear_windows import bad_gear_windows, happy_gear_windows, bad_happy_summary, paired_gear_windows
 
 
 def _df():
@@ -51,12 +51,15 @@ def test_happy_gear_windows_use_five_seconds_before_each_grade_change():
     assert out.loc[0, "Grade to (%)"] == 1.0
 
 
-def test_summary_averages_event_level_window_means():
+def test_summary_uses_only_stage_paired_sad_and_happy_windows():
     s = bad_happy_summary(_df(), window_s=5.0).set_index("Variable")
     assert np.isclose(s.loc["Cadence", "Sad gear mean"], 92.0)
-    # happy windows: 87 and 97 -> mean 92
-    assert np.isclose(s.loc["Cadence", "Happy gear mean"], 92.0)
-    assert s.loc["Cadence", "Happy gear windows"] == 2
+    # The only Sad response is after the 0 -> 1% transition, so the paired
+    # Happy reference is the 5 s before that same transition: cadence 85..89.
+    assert np.isclose(s.loc["Cadence", "Happy gear mean"], 87.0)
+    assert s.loc["Cadence", "Sad gear windows"] == 1
+    assert s.loc["Cadence", "Happy gear windows"] == 1
+    assert s.loc["Cadence", "Paired transitions"] == 1
 
 
 def _phase_df():
@@ -115,14 +118,14 @@ def test_sad_and_happy_windows_split_by_grade_phase_and_keep_whole_trial():
     assert happy_dec["Phase"].eq("Decreasing").all()
 
 
-def test_phase_specific_summary_uses_only_events_from_that_phase():
+def test_phase_specific_summary_uses_only_matched_events_from_that_phase():
     df = _phase_df()
     inc = bad_happy_summary(df, scope="Increasing").set_index("Variable")
     dec = bad_happy_summary(df, scope="Decreasing").set_index("Variable")
     assert inc.loc["Cadence", "Sad gear windows"] == 1
-    assert inc.loc["Cadence", "Happy gear windows"] == 2
+    assert inc.loc["Cadence", "Happy gear windows"] == 1
     assert dec.loc["Cadence", "Sad gear windows"] == 1
-    assert dec.loc["Cadence", "Happy gear windows"] == 2
+    assert dec.loc["Cadence", "Happy gear windows"] == 1
 
 
 def test_sample_level_membership_matches_same_five_second_windows():
@@ -138,10 +141,11 @@ def test_sample_level_membership_matches_same_five_second_windows():
     assert out.loc[df["elapsed_time_s"].between(10, 14), "Gear window classification"].eq("Sad gear").all()
 
 
-def test_sad_gear_groups_corrective_shifts_within_ten_seconds_of_first_shift():
+def test_sad_gear_uses_one_first_expected_shift_per_stage():
     df = _df().copy()
-    # First decision at 15 s, followed by corrective shifts at 18 and 23 s.
-    # All are within 10 s of the first shift, so only the 15 s event is Sad.
+    # t=18 is a later corrective shift in stage 2 and must not create a second
+    # Sad event. t=23 is in stage 3 after a new grade transition, so it is a
+    # distinct stage response and should become the Sad event for that stage.
     for idx in [18, 23]:
         df.loc[idx, "gear_shift"] = True
         df.loc[idx, "shift_time_s"] = float(idx)
@@ -149,10 +153,9 @@ def test_sad_gear_groups_corrective_shifts_within_ten_seconds_of_first_shift():
         df.loc[idx, "gear_from"] = "41 x 20"
         df.loc[idx, "gear_to"] = "41 x 21"
     out = bad_gear_windows(df, window_s=5.0)
-    assert len(out) == 1
-    assert out.loc[0, "Event time (s)"] == 15.0
-    assert out.loc[0, "Shifts in decision cluster"] == 3
-    assert out.loc[0, "Additional shifts grouped"] == 2
+    assert out["Event time (s)"].tolist() == [15.0, 23.0]
+    assert out.loc[0, "Shifts in decision cluster"] == 2
+    assert out.loc[0, "Additional shifts grouped"] == 1
     assert np.isclose(out.loc[0, "Cadence"], 92.0)
 
 
@@ -173,3 +176,54 @@ def test_sad_gear_starts_new_decision_after_ten_second_cluster_window():
     df = pd.concat([df, extra], ignore_index=True)
     out = bad_gear_windows(df, window_s=5.0)
     assert out["Event time (s)"].tolist() == [15.0, 26.0]
+
+
+def test_decreasing_grade_pairs_steady_happy_with_first_harder_sad_shift():
+    n = 100
+    t = np.arange(n, dtype=float)
+    stage = np.repeat([1, 2, 3, 4, 5], 20)
+    grade = np.repeat([0.0, 1.0, 2.0, 1.0, 0.0], 20)
+    cadence = np.full(n, 90.0)
+    # After each descending grade change cadence rises until the rider chooses
+    # the first harder shift. These are the Sad windows we want to capture.
+    cadence[63:68] = 100.0
+    cadence[83:88] = 102.0
+    df = pd.DataFrame({
+        "elapsed_time_s": t,
+        "stage_number": stage,
+        "stage_grade_percent": grade,
+        "grade_phase": np.where(stage <= 3, "Increasing", "Decreasing"),
+        "gear_shift": False,
+        "shift_time_s": np.nan,
+        "gear_shift_direction": pd.NA,
+        "gear_from": pd.NA,
+        "gear_to": pd.NA,
+        "cadence": cadence,
+        "power": 190.0,
+        "crank_torque_Nm": 20.0,
+        "effective_tangential_force_N": 140.0,
+        "pedal_path_velocity_m_s": 1.3,
+        "cyclic_velocity_m_s2": 2.1,
+        "matched_gear_ratio": 2.0,
+        "calculated_gear_ratio": 2.0,
+        "speed_kmh": 25.0,
+    })
+    # Wrong-direction shift early in stage 4 must be ignored.
+    for idx, direction in [(64, "Easier"), (68, "Harder"), (72, "Harder"), (88, "Harder"), (92, "Harder")]:
+        df.loc[idx, "gear_shift"] = True
+        df.loc[idx, "shift_time_s"] = float(idx)
+        df.loc[idx, "gear_shift_direction"] = direction
+        df.loc[idx, "gear_from"] = "41 x 20"
+        df.loc[idx, "gear_to"] = "41 x 18"
+
+    sad, happy = paired_gear_windows(df, scope="Decreasing")
+    assert sad["Event time (s)"].tolist() == [68.0, 88.0]
+    assert sad["Shift direction"].eq("Harder").all()
+    assert sad["Stage"].tolist() == [4, 5]
+    assert happy["Stage"].tolist() == [4, 5]
+
+    summary = bad_happy_summary(df, scope="Decreasing").set_index("Variable")
+    assert summary.loc["Cadence", "Paired transitions"] == 2
+    assert summary.loc["Cadence", "Sad gear windows"] == 2
+    assert summary.loc["Cadence", "Happy gear windows"] == 2
+    assert summary.loc["Cadence", "Sad gear mean"] > summary.loc["Cadence", "Happy gear mean"]
