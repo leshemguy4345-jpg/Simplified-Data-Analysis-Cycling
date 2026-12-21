@@ -103,3 +103,6 @@ Excel downloads reproduce the website graph style for every requested pair: soli
 - A single Excel download can contain all three grade sections together.
 - Excel graph exports explicitly include hidden grade-label helper data so the 0% -> 6% -> 0% grade labels are visible on the X-axis.
 - Raw-data red/green audit highlighting follows the corrected decision-cluster Sad windows.
+
+### Multi-file crank comparison Excel download
+The comparison export creates a workbook organized for crank-length analysis. The first visible sheet compares all entered crank conditions variable-by-variable. Additional visible sheets are named for each entered crank length (for example `135`, `155`, and `175`) and contain the requested two-variable dual-axis graphs. Grade (%) is the default X-axis on both the comparison and individual crank sheets.

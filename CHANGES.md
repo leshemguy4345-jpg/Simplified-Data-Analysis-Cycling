@@ -130,3 +130,10 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Fixed Excel graph grade labels by allowing the chart to plot the hidden grade-axis helper column.
 - Raw-data Sad/Happy highlighting now uses the corrected clustered Sad decisions.
 - Full simplified regression suite: 100 tests passing.
+
+## Crank comparison workbook export
+- Multi-file Excel downloads now create one visible comparison sheet across all crank lengths plus one visible sheet per entered crank length.
+- The comparison sheet uses one chart per selected variable with all crank conditions overlaid.
+- Each crank-length sheet recreates the requested two-variable graph pairs with independent left/right Y-axes.
+- Grade (%) remains the default Excel X-axis and uses the same protocol-order grade labels on the comparison and individual crank sheets.
+- The supporting Graph Data sheet is hidden to keep the downloaded workbook focused on the charts.

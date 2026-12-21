@@ -11,7 +11,7 @@ import streamlit as st
 from src.calculations import add_derived_variables
 from src.fit_parser import parse_fit_upload
 from src.folded import folded_difference_table, folded_stage_summary
-from src.exporters import comparison_graph_export_frame, graph_excel_bytes, raw_data_excel_bytes, single_graph_export_frame, tables_excel_bytes
+from src.exporters import comparison_crank_excel_bytes, comparison_graph_export_frame, graph_excel_bytes, raw_data_excel_bytes, single_graph_export_frame, tables_excel_bytes
 from gear_windows_clustered import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, bad_happy_summary, compare_bad_happy, gear_window_membership
 from src.gearing import straight_block_teeth
 from src.interactive import section_metadata, section_summary, selected_section
@@ -818,11 +818,13 @@ def _comparison_graph_export_controls(
     selected_x_range: tuple[float, float],
     default_labels: list[str],
     key_prefix: str,
+    condition_cranks: dict[str, float] | None = None,
 ) -> None:
-    st.markdown("#### Download comparison data and Excel charts")
+    st.markdown("#### Download crank comparison workbook")
     st.caption(
-        "Build one or more two-variable comparison graphs. Each graph has its own left and right Y-axis, "
-        "and each condition is plotted on both variables. CSV contains all variables used by any graph."
+        "Build one or more two-variable graphs. The Excel download creates a comparison sheet across all crank lengths "
+        "plus a separate sheet for each crank length. Each crank sheet keeps the requested left/right Y-axis pair and the same grade X-axis. "
+        "CSV contains all variables used by any graph."
     )
     graph_pairs = _graph_pair_controls(default_labels, key_prefix)
     x_axis = st.selectbox(
@@ -856,13 +858,14 @@ def _comparison_graph_export_controls(
         key=f"{key_prefix}_graph_csv",
         disabled=invalid_pair,
     )
-    excel = graph_excel_bytes(
+    excel = comparison_crank_excel_bytes(
         export,
         labels,
         title=f"Cycling FIT Lab Simple comparison - {scope}",
         x_column=x_axis,
         condition_column="Condition",
         graph_pairs=graph_pairs,
+        condition_cranks=condition_cranks,
     )
     c2.download_button(
         "Download Excel with charts",
@@ -1081,6 +1084,7 @@ def compare_dual_line_chart(
     right_label: str,
     right_variable: str,
     alignment: str,
+    condition_cranks: dict[str, float] | None = None,
 ) -> None:
     plot = _compare_plot_frame(analyses, left_variable, right_variable, alignment)
     if plot.empty or plot[["left_value", "right_value"]].notna().sum().sum() == 0:
@@ -1167,6 +1171,7 @@ def compare_dual_line_chart(
         x_range,
         [left_label, right_label],
         key_prefix=f"multi_{alignment}_{left_variable}_{right_variable}",
+        condition_cranks=condition_cranks,
     )
 
 def compare_folded(analyses: dict[str, pd.DataFrame]) -> None:
@@ -1274,7 +1279,11 @@ def compare_mode() -> None:
         alignment = c3.selectbox("Alignment", ["Stage aligned (0-100% within each stage)", "Elapsed time"], key="multi_align")
         left_variable = MAIN_GRAPH_OPTIONS[left_label]
         right_variable = MAIN_GRAPH_OPTIONS[right_label]
-        compare_dual_line_chart(analyses, left_label, left_variable, right_label, right_variable, alignment)
+        condition_cranks = {item["label"]: float(item["crank"]) for item in conditions}
+        compare_dual_line_chart(
+            analyses, left_label, left_variable, right_label, right_variable, alignment,
+            condition_cranks=condition_cranks,
+        )
         s1, s2 = st.columns(2)
         left_stats = stage_statistics(analyses, left_variable)
         right_stats = stage_statistics(analyses, right_variable)
