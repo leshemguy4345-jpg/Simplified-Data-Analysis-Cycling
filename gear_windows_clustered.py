@@ -7,9 +7,10 @@ import pandas as pd
 
 
 CORE_VARIABLES: dict[str, tuple[str, str]] = {
-    "Cadence": ("cadence", "rpm"),
     "Power": ("power", "W"),
+    "Cadence": ("cadence", "rpm"),
     "Crank torque": ("crank_torque_Nm", "N*m"),
+    "Crank angular velocity": ("crank_angular_velocity_rad_s", "rad/s"),
     "Tangential pedal force": ("effective_tangential_force_N", "N"),
     "Pedal path velocity": ("pedal_path_velocity_m_s", "m/s"),
     "Cyclic velocity": ("cyclic_velocity_m_s2", "m/s^2"),

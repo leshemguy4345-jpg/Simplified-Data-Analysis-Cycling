@@ -24,11 +24,7 @@ st.set_page_config(page_title="Cycling FIT Lab Simple", page_icon="🚴", layout
 
 CORE_OPTIONS = {f"{label} ({units})" if units != "ratio" else label: col for label, (col, units) in CORE_VARIABLES.items()}
 EXPORT_OPTIONS = dict(CORE_OPTIONS)
-# Export-only option requested for custom Excel graph pairings. Keeping it out of
-# CORE_VARIABLES preserves the intentionally simplified web UI and Sad/Happy summaries.
-EXPORT_OPTIONS["Crank angular velocity (rad/s)"] = "crank_angular_velocity_rad_s"
 MAIN_GRAPH_OPTIONS = dict(CORE_OPTIONS)
-MAIN_GRAPH_OPTIONS["Crank angular velocity (rad/s)"] = "crank_angular_velocity_rad_s"
 DISPLAY_COLUMNS = [
     "elapsed_time_s", "stage_number", "stage_grade_percent", "grade_phase",
     "gear_shift", "gear_shift_direction", "gear_from", "gear_to",

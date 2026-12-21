@@ -78,7 +78,7 @@ The main ride graph shows the laboratory protocol grade on the X axis (0 -> 6 ->
 - In the Graph and Compare traces views, build explicit export graphs rather than selecting one flat variable list.
 - Each export graph has two dropdowns: a left-axis variable and a right-axis variable. Use **Add graph** to create Graph 2, Graph 3, and so on.
 - The same variable can be reused across many graphs, for example Matched gear ratio + Crank torque, Matched gear ratio + Cadence, and Matched gear ratio + Crank angular velocity.
-- Crank angular velocity (rad/s) is available as an export graph variable in addition to the simplified app's nine core display variables.
+- Crank angular velocity (rad/s) is available as an export graph variable in addition to the simplified app's core display variables.
 - Export either the current selected/zoomed section or the whole protocol trial.
 - CSV downloads contain the exact graph rows plus time, grade, stage, phase, and the union of every variable used in the requested graphs.
 - Excel downloads contain the same data on a `Graph Data` sheet plus one native dual-axis Excel chart for every requested graph on a `Charts` sheet.

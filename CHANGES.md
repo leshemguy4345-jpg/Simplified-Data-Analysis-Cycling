@@ -1,3 +1,8 @@
+## Core variable order and crank angular velocity
+- Added **Crank angular velocity (rad/s)** to the core Sad/Happy summary variables.
+- Reordered the core variables to begin with **Power, Cadence, Crank torque, Crank angular velocity**, followed by the remaining biomechanics, gearing, and speed variables.
+- The same order now propagates through summary tables, section statistics, raw-data core columns, and graph/export selectors.
+
 ## Sad trigger cadence update
 
 - Sad gear now searches up to **7 seconds before the first shift of a 5-second shift cluster**.
