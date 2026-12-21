@@ -116,3 +116,32 @@ def test_pre_shift_summary_uses_shift_event_values_and_sample_sd():
     assert math.isclose(summary.loc["Crank torque", "mean"], 25.0)
     assert math.isclose(summary.loc["Tangential force", "mean"], 120.0)
     assert math.isclose(summary.loc["Torque impulse / revolution", "mean"], 16.0)
+
+
+def test_stable_labels_stay_local_when_near_equivalent_ratio_cluster_reappears():
+    """A cluster used on another front ring must not relabel a later local state."""
+    df = pd.DataFrame(
+        {
+            "elapsed_time_s": list(range(16)),
+            "cadence": [85] * 16,
+            # 28x18 and 41x26 are within the 1.5% equivalence tolerance, but
+            # they occur in separate parts of the ride.  The later shift should
+            # remain a medium-ring rear-cog shift, not look like 28 -> 41.
+            "matched_gear_label": (
+                ["28 × 18"] * 4
+                + ["41 × 28"] * 4
+                + ["41 × 26"] * 4
+                + ["41 × 27"] * 4
+            ),
+            "matched_gear_ratio": (
+                [28 / 18] * 4
+                + [41 / 28] * 4
+                + [41 / 26] * 4
+                + [41 / 27] * 4
+            ),
+        }
+    )
+    out = add_gear_shift_columns(df)
+    assert bool(out.loc[12, "gear_shift"])
+    assert out.loc[12, "gear_from"] == "41 × 26"
+    assert out.loc[12, "gear_to"] == "41 × 27"
