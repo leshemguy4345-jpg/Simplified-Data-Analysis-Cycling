@@ -6,6 +6,7 @@ from src.gear_windows import (
     happy_gear_windows,
     bad_happy_summary,
     paired_gear_windows,
+    gear_window_membership,
 )
 
 
@@ -287,3 +288,44 @@ def test_decreasing_sad_selects_highest_three_second_cadence_window_within_prior
     assert out.loc[0, "Window start (s)"] == 126.0
     assert out.loc[0, "Window end (s)"] == 129.0
     assert np.isclose(out.loc[0, "Cadence"], (96.0 + 100.0 + 99.0) / 3.0)
+
+
+def test_cluster_is_anchored_to_first_shift_not_extended_by_followups():
+    df = _sixty_second_stage_df()
+    # 78 s is inside the 5 s cluster started at 74 s. 82 s is 8 s after the
+    # first shift, so it starts a new decision even though it is only 4 s after 78 s.
+    for idx in [74, 78, 82]:
+        df.loc[idx, "gear_shift"] = True
+        df.loc[idx, "shift_time_s"] = float(idx)
+        df.loc[idx, "gear_shift_direction"] = "Easier"
+        df.loc[idx, "gear_from"] = "41 x 20"
+        df.loc[idx, "gear_to"] = "41 x 21"
+    out = bad_gear_windows(df, scope="Increasing")
+    stage2 = out.loc[out["Stage"].eq(2)].reset_index(drop=True)
+    assert stage2["Event time (s)"].tolist() == [74.0, 82.0]
+    assert stage2["Shifts in cluster"].tolist() == [2, 1]
+
+
+def test_sad_window_uses_displayed_shift_sample_and_can_be_earlier_within_prior_five_seconds():
+    df = _sixty_second_stage_df()
+    # Visible shift row is 74 s, while shift_time_s deliberately disagrees.
+    df.loc[74, "gear_shift"] = True
+    df.loc[74, "shift_time_s"] = 75.5
+    df.loc[74, "gear_shift_direction"] = "Easier"
+    df.loc[74, "gear_from"] = "41 x 20"
+    df.loc[74, "gear_to"] = "41 x 21"
+
+    # Search window is 69-74 s. The lowest 3 s mean is 70-73, not the final 71-74.
+    df.loc[df["elapsed_time_s"].between(69, 73), "cadence"] = [90.0, 80.0, 81.0, 82.0, 95.0]
+    out = bad_gear_windows(df, scope="Increasing")
+    event = out.loc[out["Stage"].eq(2)].iloc[0]
+    assert event["Event time (s)"] == 74.0
+    assert event["Search window start (s)"] == 69.0
+    assert event["Search window end (s)"] == 74.0
+    assert event["Window start (s)"] == 70.0
+    assert event["Window end (s)"] == 73.0
+
+    membership = gear_window_membership(df, scope="Increasing")
+    sad_times = df.loc[membership["Sad gear window"], "elapsed_time_s"].tolist()
+    assert 74.0 not in sad_times
+    assert {70.0, 71.0, 72.0}.issubset(set(sad_times))
