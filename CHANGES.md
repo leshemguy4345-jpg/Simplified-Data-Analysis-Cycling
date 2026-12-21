@@ -153,3 +153,12 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - The full multi-crank comparison determines one shared Y-axis range for each variable.
 - Every individual crank-length sheet reuses those exact comparison-axis limits, so 135, 155, and 175 mm graphs can be compared directly without scale changes.
 - Full regression suite: 104 tests passing.
+
+## Happy/Sad timing correction
+
+- Happy gear is now anchored to the fixed protocol clock, not FIT-refined manual grade-change times. For a 60 s protocol the windows are 55-60, 115-120, 175-180 s, etc.
+- Sad gear now supports multiple genuine shift decisions within the same stage.
+- Increasing-grade Sad decisions use Easier shifts; decreasing-grade Sad decisions use Harder shifts.
+- Additional shifts within 10 s of the first shift are grouped into the same decision. A later eligible shift after that 10 s window creates a new Sad event, even in the same stage.
+- Sad and Happy event counts are intentionally allowed to differ.
+- Raw-data red/green audit highlighting follows these exact updated windows.

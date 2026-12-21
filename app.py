@@ -614,7 +614,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     c1, c2 = st.columns(2)
     with c1:
         with st.expander(f"Sad gear decisions ({len(sad)})", expanded=False):
-            st.caption("Each row is the first expected-direction shift after one grade transition. Increasing grade expects Easier; decreasing grade expects Harder. Later shifts in that stage are not separate Sad events.")
+            st.caption("Each row is one distinct shift decision. Increasing grade expects Easier shifts and decreasing grade expects Harder shifts. Extra shifts within 10 s of a decision are grouped, while a later shift after that 10 s window starts a new Sad event even in the same stage.")
             st.dataframe(sad, hide_index=True, width="stretch")
             if not sad.empty:
                 st.download_button(
@@ -626,7 +626,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
                 )
     with c2:
         with st.expander(f"Happy gear stage-end windows ({len(happy)})", expanded=False):
-            st.caption("Each row is the final 5 s before the same grade transition represented by its paired Sad event.")
+            st.caption("Each row is the final 5 s before a scheduled stage boundary on the fixed protocol clock. For a 60 s protocol these are 55-60, 115-120, 175-180 s, etc.")
             st.dataframe(happy, hide_index=True, width="stretch")
             if not happy.empty:
                 st.download_button(
@@ -1296,7 +1296,7 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Happy = final 5 s before a grade transition. Sad = final 5 s before the first expected-direction shift after that same transition (Easier after increasing grade, Harder after decreasing grade). Only matched transitions are compared.")
+        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = final 5 s before each new expected-direction shift decision (Easier while grade increases, Harder while grade decreases). Shifts within 10 s of the first shift are grouped, but later decisions in the same stage remain separate Sad events.")
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),

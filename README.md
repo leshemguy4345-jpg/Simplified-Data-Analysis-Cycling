@@ -111,3 +111,9 @@ Downloaded Y-axis limits are rounded for readability and shared across crank len
 
 ### Paired Sad vs Happy gear analysis
 Sad and Happy windows are matched to the same protocol grade transition. Happy is the final 5 s before the transition. Sad is the final 5 s before the first expected-direction shift in the stage entered after that transition: Easier after an increasing-grade step and Harder after a decreasing-grade step. Later shifts in that stage are not additional Sad events. Phase-specific summaries therefore compare matched transitions rather than unrelated collections of shifts and stage ends.
+
+### Happy and Sad gear timing
+
+Happy gear is the final 5 seconds before each scheduled stage boundary on the fixed protocol clock. With the default 60-second stages, those windows are 55-60 s, 115-120 s, 175-180 s, and so on. FIT-refined manual grade-change timing does not move the Happy window.
+
+Sad gear is the final 5 seconds before each distinct expected-direction shift decision. During increasing grade the expected direction is Easier; during decreasing grade it is Harder. Extra shifts occurring within 10 seconds of the first shift are treated as part of that same decision. A later eligible shift after the 10-second decision window creates another Sad event, even if it occurs in the same stage.
