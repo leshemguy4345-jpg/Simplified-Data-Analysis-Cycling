@@ -247,15 +247,79 @@ def detect_stable_gear_states(
             pos += 1
 
     out["gear_state_cluster"] = detected
-    for idx, cid in detected.items():
-        if pd.isna(cid):
+
+    # Assign a representative gear label *locally* for each contiguous detected
+    # state segment.  A ratio cluster can contain near-equivalent combinations
+    # from different chainrings (for example 28x18 and 41x26).  Using one global
+    # label for that cluster across the whole ride can therefore make a later
+    # rear-cog shift look like an impossible front-ring reversal.  The stateful
+    # matcher has already inferred a phase-plausible chainring path, so preserve
+    # that local label here rather than borrowing a label from another part of
+    # the trial.
+    detected_values = detected.tolist()
+    seg_start = 0
+    while seg_start < len(df):
+        cid_value = detected_values[seg_start]
+        if pd.isna(cid_value):
+            seg_start += 1
             continue
-        cid = int(cid)
-        centers = [center for _, (cluster_id, center) in cluster_map.items() if cluster_id == cid]
-        if centers:
-            out.at[idx, "detected_gear_ratio"] = float(centers[0])
-        if cid in representative:
-            out.at[idx, "detected_gear_label"] = representative[cid]
+        cid = int(cid_value)
+        seg_end = seg_start
+        while seg_end + 1 < len(df):
+            nxt = detected_values[seg_end + 1]
+            if pd.isna(nxt) or int(nxt) != cid:
+                break
+            seg_end += 1
+
+        seg_positions = list(range(seg_start, seg_end + 1))
+        local_labels = []
+        local_ratios = []
+        for pos in seg_positions:
+            # Only use samples that actually belonged to this ratio cluster.
+            # Suppressed transient rows may carry the detected state but should
+            # not vote for its physical front/rear label.
+            rcid = raw_cluster.iloc[pos]
+            label = labels.iloc[pos]
+            ratio = ratios.iloc[pos]
+            if pd.notna(rcid) and int(rcid) == cid and pd.notna(label):
+                local_labels.append(str(label))
+                if np.isfinite(ratio):
+                    local_ratios.append((str(label), float(ratio)))
+
+        if local_labels:
+            counts = pd.Series(local_labels).value_counts()
+            max_count = int(counts.max())
+            # Deterministic tie-break: prefer the label nearest the center of
+            # this local segment, then lexical order only as a final fallback.
+            tied = set(counts[counts == max_count].index.tolist())
+            center_pos = (seg_start + seg_end) / 2.0
+            ranked = []
+            for label in tied:
+                label_positions = [
+                    pos for pos in seg_positions
+                    if pd.notna(labels.iloc[pos]) and str(labels.iloc[pos]) == label
+                    and pd.notna(raw_cluster.iloc[pos]) and int(raw_cluster.iloc[pos]) == cid
+                ]
+                distance = min((abs(pos - center_pos) for pos in label_positions), default=np.inf)
+                ranked.append((distance, label))
+            chosen_label = sorted(ranked)[0][1]
+
+            chosen_ratios = [r for lab, r in local_ratios if lab == chosen_label]
+            chosen_ratio = float(np.median(chosen_ratios)) if chosen_ratios else np.nan
+        else:
+            # Fallback for unusual cases where a detected segment contains only
+            # held/suppressed rows.  Retain the old cluster-level representative.
+            chosen_label = representative.get(cid)
+            centers = [center for _, (cluster_id, center) in cluster_map.items() if cluster_id == cid]
+            chosen_ratio = float(centers[0]) if centers else np.nan
+
+        idx_slice = df.index[seg_start : seg_end + 1]
+        if chosen_label is not None:
+            out.loc[idx_slice, "detected_gear_label"] = str(chosen_label)
+        if np.isfinite(chosen_ratio):
+            out.loc[idx_slice, "detected_gear_ratio"] = float(chosen_ratio)
+
+        seg_start = seg_end + 1
 
     return out
 
