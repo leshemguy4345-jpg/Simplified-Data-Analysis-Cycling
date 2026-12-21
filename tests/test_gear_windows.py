@@ -40,7 +40,7 @@ def _df():
     return df
 
 
-def test_sad_gear_selects_lowest_three_second_cadence_window_within_prior_five_seconds():
+def test_sad_gear_selects_lowest_three_second_cadence_window_within_prior_seven_seconds():
     df = _df()
     # Before the shift at 15 s, make the middle 3 s the lowest cadence interval.
     df.loc[df["elapsed_time_s"].between(10, 14), "cadence"] = [90.0, 85.0, 84.0, 86.0, 88.0]
@@ -49,9 +49,13 @@ def test_sad_gear_selects_lowest_three_second_cadence_window_within_prior_five_s
     # Candidate 3 s means are 86.33 (10-13), 85.0 (11-14), 86.0 (12-15).
     assert np.isclose(out.loc[0, "Cadence"], 85.0)
     assert out.loc[0, "Samples"] == 3
+    # The 7 s lookback is clipped at the start of the current grade stage (10 s).
     assert out.loc[0, "Search window start (s)"] == 10.0
     assert out.loc[0, "Window start (s)"] == 11.0
     assert out.loc[0, "Window end (s)"] == 14.0
+    assert out.loc[0, "Trigger cadence (rpm)"] == 84.0
+    assert out.loc[0, "Trigger window start (s)"] == 12.0
+    assert out.loc[0, "Trigger window end (s)"] == 13.0
 
 
 def test_happy_gear_windows_use_five_seconds_before_each_nominal_grade_change():
@@ -146,11 +150,12 @@ def test_sample_level_membership_uses_three_second_sad_and_five_second_happy_win
     df = _df()
     out = gear_window_membership(df)
     assert out.loc[df["elapsed_time_s"].between(5, 9), "Happy gear window"].all()
-    # With monotonically increasing cadence, the lowest 3 s within 10-15 is 10-13.
+    # The stage starts at 10 s, so the 7 s lookback is clipped to 10-15.
     assert out.loc[df["elapsed_time_s"].between(10, 12), "Sad gear window"].all()
     assert not bool(out.loc[df["elapsed_time_s"].eq(13), "Sad gear window"].iloc[0])
     assert not bool(out.loc[df["elapsed_time_s"].eq(15), "Sad gear window"].iloc[0])
     assert out.loc[df["elapsed_time_s"].between(10, 12), "Gear window classification"].eq("Sad gear").all()
+    assert bool(out.loc[df["elapsed_time_s"].eq(10), "Sad trigger cadence"].iloc[0])
 
 
 def test_happy_windows_use_fixed_protocol_clock_even_when_refined_stage_boundary_is_late():
@@ -270,7 +275,7 @@ def test_decreasing_grade_uses_every_harder_shift_and_can_show_sad_cadence_above
     assert summary.loc["Cadence", "Sad gear mean"] > summary.loc["Cadence", "Happy gear mean"]
 
 
-def test_decreasing_sad_selects_highest_three_second_cadence_window_within_prior_five_seconds():
+def test_decreasing_sad_selects_highest_three_second_cadence_window_within_prior_seven_seconds():
     df = _sixty_second_stage_df()
     # Stage 3 is not decreasing in this synthetic protocol, so create a compact 0-1-0 protocol.
     df["protocol_peak_grade_percent"] = 1.0
@@ -281,7 +286,7 @@ def test_decreasing_sad_selects_highest_three_second_cadence_window_within_prior
     df.loc[idx, "gear_shift_direction"] = "Harder"
     df.loc[idx, "gear_from"] = "41 x 21"
     df.loc[idx, "gear_to"] = "41 x 20"
-    # Search window 125-130. Highest 3 s mean is 126-129: (96+100+99)/3.
+    # Search window 123-130. Highest 3 s mean is 126-129: (96+100+99)/3.
     df.loc[df["elapsed_time_s"].between(125, 129), "cadence"] = [90.0, 96.0, 100.0, 99.0, 91.0]
     out = bad_gear_windows(df, scope="Decreasing")
     assert out["Event time (s)"].tolist() == [130.0]
@@ -315,12 +320,12 @@ def test_sad_window_uses_displayed_shift_sample_and_can_be_earlier_within_prior_
     df.loc[74, "gear_from"] = "41 x 20"
     df.loc[74, "gear_to"] = "41 x 21"
 
-    # Search window is 69-74 s. The lowest 3 s mean is 70-73, not the final 71-74.
+    # Search window is 67-74 s. The lowest 3 s mean is 70-73, not the final 71-74.
     df.loc[df["elapsed_time_s"].between(69, 73), "cadence"] = [90.0, 80.0, 81.0, 82.0, 95.0]
     out = bad_gear_windows(df, scope="Increasing")
     event = out.loc[out["Stage"].eq(2)].iloc[0]
     assert event["Event time (s)"] == 74.0
-    assert event["Search window start (s)"] == 69.0
+    assert event["Search window start (s)"] == 67.0
     assert event["Search window end (s)"] == 74.0
     assert event["Window start (s)"] == 70.0
     assert event["Window end (s)"] == 73.0
@@ -329,3 +334,52 @@ def test_sad_window_uses_displayed_shift_sample_and_can_be_earlier_within_prior_
     sad_times = df.loc[membership["Sad gear window"], "elapsed_time_s"].tolist()
     assert 74.0 not in sad_times
     assert {70.0, 71.0, 72.0}.issubset(set(sad_times))
+
+
+def test_sad_search_does_not_cross_previous_shift_and_trigger_is_inside_selected_window():
+    df = _sixty_second_stage_df()
+    # Previous shift at 70 s is a separate decision because the next qualifying
+    # shift occurs 7 s later, outside the fixed 5 s cluster.
+    for idx in [70, 77]:
+        df.loc[idx, "gear_shift"] = True
+        df.loc[idx, "shift_time_s"] = float(idx)
+        df.loc[idx, "gear_shift_direction"] = "Easier"
+        df.loc[idx, "gear_from"] = "41 x 20"
+        df.loc[idx, "gear_to"] = "41 x 21"
+
+    # Make cadence before the previous shift very low. The 77 s Sad search must
+    # not reach back across the 70 s shift and select those samples.
+    df.loc[df["elapsed_time_s"].between(66, 69), "cadence"] = [70.0, 69.0, 68.0, 67.0]
+    df.loc[df["elapsed_time_s"].between(71, 76), "cadence"] = [90.0, 86.0, 84.0, 85.0, 88.0, 89.0]
+
+    out = bad_gear_windows(df, scope="Increasing")
+    stage2 = out.loc[out["Stage"].eq(2)].reset_index(drop=True)
+    assert stage2["Event time (s)"].tolist() == [70.0, 77.0]
+    second = stage2.iloc[1]
+    assert second["Previous shift time (s)"] == 70.0
+    assert second["Search window start (s)"] == 70.0
+    assert second["Window start (s)"] >= 71.0
+    assert second["Trigger window start (s)"] >= second["Window start (s)"]
+    assert second["Trigger window end (s)"] <= second["Window end (s)"]
+    assert second["Trigger cadence (rpm)"] == 84.0
+
+
+def test_decreasing_trigger_cadence_is_highest_one_second_inside_selected_three_second_window():
+    df = _sixty_second_stage_df()
+    df["protocol_peak_grade_percent"] = 1.0
+    df["stage_grade_percent"] = np.where(df["elapsed_time_s"] < 60, 0.0, np.where(df["elapsed_time_s"] < 120, 1.0, 0.0))
+    idx = 130
+    df.loc[idx, "gear_shift"] = True
+    df.loc[idx, "shift_time_s"] = float(idx)
+    df.loc[idx, "gear_shift_direction"] = "Harder"
+    df.loc[idx, "gear_from"] = "41 x 21"
+    df.loc[idx, "gear_to"] = "41 x 20"
+    df.loc[df["elapsed_time_s"].between(124, 129), "cadence"] = [91.0, 93.0, 96.0, 100.0, 99.0, 92.0]
+
+    out = bad_gear_windows(df, scope="Decreasing")
+    event = out.iloc[0]
+    assert event["Window start (s)"] == 126.0
+    assert event["Window end (s)"] == 129.0
+    assert event["Trigger cadence (rpm)"] == 100.0
+    assert event["Trigger window start (s)"] == 127.0
+    assert event["Trigger window end (s)"] == 128.0
