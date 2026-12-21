@@ -186,3 +186,8 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Raw-data red/green audit highlighting follows these exact updated windows.
 
 - Improved matched drivetrain inference: front-chainring state is now matched across the whole protocol instead of independently at every sample. The inferred chainring can progress big -> medium -> small on increasing grade and reverse on decreasing grade, while lower-ratio riders can naturally use medium -> small -> medium. This reduces implausible front-chainring hopping in raw-data `gear_from` / `gear_to` labels.
+
+## Local chainring-consistent shift labels
+- Fixed a shift-labeling edge case where near-equivalent gear ratios seen on different chainrings could cause `gear_from` / `gear_to` to show an implausible front-chainring reversal.
+- Stable gear labels are now chosen locally within each contiguous detected state, preserving the phase-aware chainring path inferred for that part of the trial.
+- During increasing grade, displayed shift labels therefore cannot borrow a larger-chainring label from another part of the ride; the analogous protection applies during decreasing grade.

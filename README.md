@@ -118,3 +118,6 @@ Sad gear searches the 5 seconds before the first shift in each distinct gear-sea
 ## Stateful drivetrain matching
 
 Matched front/rear gear labels are inferred as a sequence rather than independently sample-by-sample. The matcher prioritizes the calculated speed/cadence gear ratio, mildly favors sensible cassette positions, and constrains front-chainring progression to realistic protocol behavior: larger to smaller rings as grade increases, then smaller to larger rings as grade decreases. A rider whose ratios indicate a lower starting gear can follow a medium-small-medium pattern without being forced onto the largest ring. This improves `gear_from` / `gear_to` plausibility, but front-chainring identity remains inferred because FIT speed and cadence do not directly report chainring position.
+
+### Front-chainring inference and shift labels
+The FIT file does not directly identify the front chainring, so front/rear gear combinations are inferred from speed, cadence, the entered drivetrain, and protocol phase. The matcher keeps the front-ring path monotonic through each half of the protocol. The robust shift detector also preserves the locally inferred chainring state when displaying `gear_from` and `gear_to`, preventing near-equivalent ratios from another part of the ride from creating implausible apparent front-ring reversals.
