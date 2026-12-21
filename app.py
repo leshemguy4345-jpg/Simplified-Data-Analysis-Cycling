@@ -82,6 +82,11 @@ def drivetrain_inputs(prefix: str) -> dict:
     )
     if len(rings) != int(ring_count):
         raise ValueError(f"You selected {ring_count}x, so enter exactly {ring_count} chainring values.")
+    st.caption(
+        "Matched gear labels use a stateful drivetrain inference: front-ring use is kept in a "
+        "realistic progression through the protocol (larger to smaller as grade rises, then back "
+        "to larger as grade falls), while the measured speed/cadence ratio still drives the match."
+    )
     return {
         "wheel_circumference_mm": float(wheel),
         "cassette_teeth": sorted(cassette, reverse=True),

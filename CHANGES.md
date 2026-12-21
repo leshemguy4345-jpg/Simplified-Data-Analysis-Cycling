@@ -184,3 +184,5 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Additional shifts within 10 s of the first shift are grouped into the same decision. A later eligible shift after that 10 s window creates a new Sad event, even in the same stage.
 - Sad and Happy event counts are intentionally allowed to differ.
 - Raw-data red/green audit highlighting follows these exact updated windows.
+
+- Improved matched drivetrain inference: front-chainring state is now matched across the whole protocol instead of independently at every sample. The inferred chainring can progress big -> medium -> small on increasing grade and reverse on decreasing grade, while lower-ratio riders can naturally use medium -> small -> medium. This reduces implausible front-chainring hopping in raw-data `gear_from` / `gear_to` labels.

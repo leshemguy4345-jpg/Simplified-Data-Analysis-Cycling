@@ -113,3 +113,8 @@ Happy and Sad are summarized as separate collections of windows within the selec
 Happy gear uses the fixed protocol clock. For the default 60-second stages the windows are 55-60, 115-120, 175-180 s, and so on, even if a manually entered grade change is detected a few seconds late or early in the FIT file.
 
 Sad gear searches the 5 seconds before the first shift in each distinct gear-search cluster. During increasing grade it selects the contiguous 3 s with the lowest mean cadence before an Easier shift. During decreasing grade it selects the contiguous 3 s with the highest mean cadence before a Harder shift. Follow-up shifts inside the fixed 5 s window anchored to the first shift are grouped and do not receive another Sad window.
+
+
+## Stateful drivetrain matching
+
+Matched front/rear gear labels are inferred as a sequence rather than independently sample-by-sample. The matcher prioritizes the calculated speed/cadence gear ratio, mildly favors sensible cassette positions, and constrains front-chainring progression to realistic protocol behavior: larger to smaller rings as grade increases, then smaller to larger rings as grade decreases. A rider whose ratios indicate a lower starting gear can follow a medium-small-medium pattern without being forced onto the largest ring. This improves `gear_from` / `gear_to` plausibility, but front-chainring identity remains inferred because FIT speed and cadence do not directly report chainring position.
