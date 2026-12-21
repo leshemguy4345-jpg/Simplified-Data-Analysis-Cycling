@@ -50,3 +50,31 @@ def test_padded_axis_domain_centers_constant_series():
     low, high = padded_axis_domain(pd.Series([90.0, 90.0, 90.0]))
     assert low < 90.0 < high
     assert (high - 90.0) == (90.0 - low)
+
+
+def test_grade_change_markers_use_actual_assigned_stage_start_time():
+    from src.plot_utils import grade_change_markers
+
+    df = pd.DataFrame({
+        "elapsed_time_s": [0.0, 59.0, 60.0, 126.0, 127.0, 128.0],
+        "stage_number": [1, 1, 1, 1, 2, 2],
+        "stage_grade_percent": [0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+    })
+    markers = grade_change_markers(df, x_mode="protocol")
+    assert len(markers) == 1
+    assert markers.loc[0, "x"] == 1.0
+    assert markers.loc[0, "boundary_time_s"] == 127.0
+    assert markers.loc[0, "transition"] == "0% -> 1%"
+    assert markers.loc[0, "time_label"] == "127.0s"
+
+
+def test_grade_change_markers_can_use_elapsed_time_as_x():
+    from src.plot_utils import grade_change_markers
+
+    df = pd.DataFrame({
+        "elapsed_time_s": [0.0, 61.5, 62.0],
+        "stage_number": [1, 2, 2],
+        "stage_grade_percent": [0.0, 1.0, 1.0],
+    })
+    markers = grade_change_markers(df, x_mode="elapsed")
+    assert markers.loc[0, "x"] == 61.5
