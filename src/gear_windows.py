@@ -7,9 +7,10 @@ import pandas as pd
 
 
 CORE_VARIABLES: dict[str, tuple[str, str]] = {
-    "Cadence": ("cadence", "rpm"),
     "Power": ("power", "W"),
+    "Cadence": ("cadence", "rpm"),
     "Crank torque": ("crank_torque_Nm", "N*m"),
+    "Crank angular velocity": ("crank_angular_velocity_rad_s", "rad/s"),
     "Tangential pedal force": ("effective_tangential_force_N", "N"),
     "Pedal path velocity": ("pedal_path_velocity_m_s", "m/s"),
     "Cyclic velocity": ("cyclic_velocity_m_s2", "m/s^2"),
@@ -20,7 +21,7 @@ CORE_VARIABLES: dict[str, tuple[str, str]] = {
 
 PHASE_SCOPES = ("Increasing", "Decreasing", "Whole trial")
 DEFAULT_SAD_WINDOW_S = 3.0
-DEFAULT_SAD_SEARCH_S = 5.0
+DEFAULT_SAD_SEARCH_S = 7.0
 DEFAULT_SHIFT_CLUSTER_S = 5.0
 DEFAULT_HAPPY_WINDOW_S = 5.0
 
@@ -104,6 +105,7 @@ def _extreme_cadence_subwindow(
     phase: str,
     window_s: float,
     search_s: float,
+    previous_shift_time_s: float | None = None,
 ) -> tuple[float, float, float, int] | None:
     """Choose the cadence-extreme contiguous Sad window before a shift.
 
@@ -119,6 +121,8 @@ def _extreme_cadence_subwindow(
     window = float(window_s)
     search = float(search_s)
     search_start = max(float(stage_start_s), event_time - search)
+    if previous_shift_time_s is not None and np.isfinite(previous_shift_time_s):
+        search_start = max(search_start, float(previous_shift_time_s))
     latest_start = event_time - window
     if latest_start < search_start - 1e-9:
         return None
@@ -134,6 +138,8 @@ def _extreme_cadence_subwindow(
         if end > event_time + 1e-9:
             continue
         mask = t.ge(start) & t.lt(end) & t.ge(float(stage_start_s)) & t.lt(event_time)
+        if previous_shift_time_s is not None and np.isfinite(previous_shift_time_s):
+            mask &= t.gt(float(previous_shift_time_s))
         vals = cadence.loc[mask].dropna()
         if vals.empty:
             continue
@@ -147,6 +153,53 @@ def _extreme_cadence_subwindow(
         return max(candidates, key=lambda x: (x[2], x[0]))
     return min(candidates, key=lambda x: (x[2], -x[0]))
 
+
+
+def _trigger_cadence_subwindow(
+    df: pd.DataFrame,
+    sad_start_s: float,
+    sad_end_s: float,
+    phase: str,
+) -> tuple[float, float, float, int] | None:
+    """Return the most extreme contiguous 1-second cadence interval inside a Sad window.
+
+    At 1 Hz FIT sampling this is the single lowest cadence sample during Increasing
+    grade or the single highest cadence sample during Decreasing grade. The
+    1-second interval formulation keeps the definition valid if the input is
+    sampled more frequently than once per second.
+    """
+    if "elapsed_time_s" not in df.columns or "cadence" not in df.columns:
+        return None
+
+    start_bound = float(sad_start_s)
+    end_bound = float(sad_end_s)
+    if end_bound <= start_bound:
+        return None
+
+    t = _numeric(df, "elapsed_time_s")
+    cadence = _numeric(df, "cadence")
+    latest_start = end_bound - 1.0
+    if latest_start < start_bound - 1e-9:
+        return None
+
+    observed = t.loc[t.ge(start_bound) & t.le(latest_start) & t.lt(end_bound)].dropna().tolist()
+    starts = sorted({float(start_bound), float(latest_start), *[float(x) for x in observed]})
+    candidates: list[tuple[float, float, float, int]] = []
+    for start in starts:
+        end = start + 1.0
+        if end > end_bound + 1e-9:
+            continue
+        mask = t.ge(start) & t.lt(end) & t.ge(start_bound) & t.lt(end_bound)
+        vals = cadence.loc[mask].dropna()
+        if vals.empty:
+            continue
+        candidates.append((start, end, float(vals.mean()), int(mask.sum())))
+
+    if not candidates:
+        return None
+    if str(phase) == "Decreasing":
+        return max(candidates, key=lambda x: (x[2], x[0]))
+    return min(candidates, key=lambda x: (x[2], -x[0]))
 
 def _normalize_scope(scope: str | None) -> str | None:
     if scope is None:
@@ -363,10 +416,13 @@ def bad_gear_windows(
     must be in the physiologically expected direction: Easier while grade is
     increasing, Harder while grade is decreasing.
 
-    For each qualifying decision, search the ``search_s`` seconds before the
-    shift and select the contiguous ``window_s`` interval with the most extreme
-    cadence: lowest during Increasing grade, highest during Decreasing grade.
-    All reported variables are averaged over that selected interval.
+    For each qualifying decision, search up to ``search_s`` seconds before the
+    shift without crossing a previous shift, and select the contiguous
+    ``window_s`` interval with the most extreme cadence: lowest during Increasing
+    grade, highest during Decreasing grade. All reported variables are averaged
+    over that selected interval. A separate 1-second trigger cadence is then
+    identified inside the selected Sad window using the same phase-specific
+    extreme criterion.
     """
     variables = CORE_VARIABLES if variables is None else variables
     transitions = _filter_scope(_nominal_transitions(df), scope)
@@ -400,6 +456,8 @@ def bad_gear_windows(
                 continue
 
             event_time = float(first["__event_time"])
+            prior = shifts.loc[shifts["__event_time"].lt(event_time), "__event_time"]
+            previous_shift_time = float(prior.max()) if len(prior) else None
             selected = _extreme_cadence_subwindow(
                 df,
                 event_time_s=event_time,
@@ -407,10 +465,16 @@ def bad_gear_windows(
                 phase=phase,
                 window_s=window_s,
                 search_s=search_s,
+                previous_shift_time_s=previous_shift_time,
             )
             if selected is None:
                 continue
             selected_start, selected_end, cadence_score, _cadence_samples = selected
+            trigger = _trigger_cadence_subwindow(df, selected_start, selected_end, phase)
+            trigger_start = trigger[0] if trigger is not None else np.nan
+            trigger_end = trigger[1] if trigger is not None else np.nan
+            trigger_cadence = trigger[2] if trigger is not None else np.nan
+            trigger_samples = trigger[3] if trigger is not None else 0
             means, n_samples = _interval_means(
                 df, selected_start, selected_end, variables
             )
@@ -419,11 +483,20 @@ def bad_gear_windows(
                 "Event": "Sad gear",
                 "Phase": phase,
                 "Event time (s)": event_time,
-                "Search window start (s)": max(stage_start, event_time - float(search_s)),
+                "Search window start (s)": max(
+                    stage_start,
+                    event_time - float(search_s),
+                    float(previous_shift_time) if previous_shift_time is not None else -np.inf,
+                ),
                 "Search window end (s)": event_time,
                 "Window start (s)": float(selected_start),
                 "Window end (s)": float(selected_end),
                 "Samples": n_samples,
+                "Trigger window start (s)": float(trigger_start) if np.isfinite(trigger_start) else np.nan,
+                "Trigger window end (s)": float(trigger_end) if np.isfinite(trigger_end) else np.nan,
+                "Trigger samples": int(trigger_samples),
+                "Trigger cadence (rpm)": float(trigger_cadence) if np.isfinite(trigger_cadence) else np.nan,
+                "Previous shift time (s)": float(previous_shift_time) if previous_shift_time is not None else np.nan,
                 "Decision in stage": int(decision_number),
                 "Shift cluster in stage": int(cluster_number),
                 "Shifts in cluster": int(len(cluster)),
@@ -441,9 +514,9 @@ def bad_gear_windows(
                 "Stage start (s)": stage_start,
                 "Stage end (s)": stage_end,
                 "Sad cadence criterion": (
-                    "Lowest 3 s mean cadence within prior 5 s"
+                    "Lowest 3 s mean cadence within up to prior 7 s"
                     if phase == "Increasing"
-                    else "Highest 3 s mean cadence within prior 5 s"
+                    else "Highest 3 s mean cadence within up to prior 7 s"
                 ),
                 "Selected cadence mean (rpm)": float(cadence_score),
             }
@@ -522,7 +595,7 @@ def paired_gear_windows(
     """Return all Sad shift windows and scheduled Happy steady-state windows.
 
     Sad and Happy intentionally use different default lengths. Sad selects the
-    cadence-extreme 3 s interval within the 5 s before each distinct shift
+    cadence-extreme 3 s interval within up to the 7 s before each distinct shift
     decision, while Happy uses 5 s before each scheduled stage boundary.
     ``window_s`` is retained as a backward-compatible override that sets both
     analysis lengths to the same value.
@@ -543,7 +616,7 @@ def bad_happy_summary(
     sad_window_s: float = DEFAULT_SAD_WINDOW_S,
     happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> pd.DataFrame:
-    """Summary across cadence-selected 3 s Sad windows and 5 s Happy windows."""
+    """Summary across cadence-selected 3 s Sad windows, 1 s trigger cadence, and 5 s Happy windows."""
     variables = CORE_VARIABLES if variables is None else variables
     sad, happy = paired_gear_windows(
         df,
@@ -585,6 +658,7 @@ def gear_window_membership(
     """Return sample membership for the exact Sad and Happy analysis windows."""
     out = pd.DataFrame(index=df.index)
     out["Sad gear window"] = False
+    out["Sad trigger cadence"] = False
     out["Happy gear window"] = False
 
     if "elapsed_time_s" not in df.columns:
@@ -612,6 +686,15 @@ def gear_window_membership(
             if np.isfinite(start) and np.isfinite(end):
                 mask |= elapsed.ge(float(start)) & elapsed.lt(float(end))
         out[column] = mask.fillna(False).astype(bool)
+
+    if not sad_events.empty:
+        trigger_mask = pd.Series(False, index=df.index)
+        for _, event in sad_events.iterrows():
+            start = pd.to_numeric(pd.Series([event.get("Trigger window start (s)")]), errors="coerce").iloc[0]
+            end = pd.to_numeric(pd.Series([event.get("Trigger window end (s)")]), errors="coerce").iloc[0]
+            if np.isfinite(start) and np.isfinite(end):
+                trigger_mask |= elapsed.ge(float(start)) & elapsed.lt(float(end))
+        out["Sad trigger cadence"] = trigger_mask.fillna(False).astype(bool)
 
     sad = out["Sad gear window"]
     happy = out["Happy gear window"]
