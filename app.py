@@ -16,7 +16,7 @@ from gear_windows_clustered import CORE_VARIABLES, bad_gear_windows, happy_gear_
 from src.gearing import straight_block_teeth
 from src.interactive import section_metadata, section_summary, selected_section
 from src.multifile import add_stage_progress, stage_statistics
-from src.plot_utils import padded_axis_domain
+from src.plot_utils import padded_axis_domain, grade_change_markers
 from src.stages import STAGE_DURATION_S, STAGE_GRADES_PERCENT
 
 
@@ -219,6 +219,7 @@ def _single_dual_chart_spec(
     right_label: str,
     x_domain: tuple[float, float] | None = None,
     hover_name: str = "single_hover",
+    grade_changes: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     left_domain = padded_axis_domain(plot["left_value"])
     right_domain = padded_axis_domain(plot["right_value"])
@@ -296,9 +297,36 @@ def _single_dual_chart_spec(
     ).transform_filter(hover)
 
     boundaries = pd.DataFrame({"protocol_x": np.arange(1, len(STAGE_GRADES_PERCENT), dtype=float)})
-    rules = alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.28).encode(x=base_x)
+    rules = alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.18).encode(x=base_x)
+
+    grade_layers: list[alt.Chart] = []
+    if grade_changes is not None and not grade_changes.empty:
+        changes = grade_changes.copy()
+        changes = changes.rename(columns={"x": "protocol_x"})
+        if x_domain is not None:
+            changes = changes.loc[changes["protocol_x"].between(float(x_domain[0]), float(x_domain[1]), inclusive="both")].copy()
+        if not changes.empty:
+            grade_layers.append(
+                alt.Chart(changes).mark_rule(strokeWidth=1.6, opacity=0.62, color="#555555").encode(
+                    x=base_x,
+                    tooltip=[
+                        alt.Tooltip("transition:N", title="Grade change"),
+                        alt.Tooltip("boundary_time_s:Q", title="Time (s)", format=".1f"),
+                    ],
+                )
+            )
+            grade_layers.append(
+                alt.Chart(changes).mark_text(angle=270, align="left", baseline="middle", dx=4, fontSize=9, color="#555555").encode(
+                    x=base_x, y=alt.value(72), text="time_label:N",
+                    tooltip=[
+                        alt.Tooltip("transition:N", title="Grade change"),
+                        alt.Tooltip("boundary_time_s:Q", title="Time (s)", format=".1f"),
+                    ],
+                )
+            )
+
     return alt.layer(
-        left, right, rules, selector, left_points, right_points,
+        left, right, rules, *grade_layers, selector, left_points, right_points,
         hover_rule, readout_bg, readout_line1, readout_line2,
     ).resolve_scale(y="independent").properties(height=460)
 
@@ -364,6 +392,7 @@ def _render_single_section_summary(
         right_label,
         x_domain=(lo, hi),
         hover_name="single_zoom_hover",
+        grade_changes=grade_change_markers(df, x_mode="protocol"),
     )
     st.altair_chart(zoom_chart, width="stretch", key=f"single_zoom_{left_variable}_{right_variable}")
     st.caption("The readout box is always visible. Move the cursor horizontally across the zoomed graph to update the vertical guide and values; when the cursor leaves, the last inspected sample remains displayed.")
@@ -385,6 +414,7 @@ def dual_line_chart(
         left_label,
         right_label,
         hover_name="single_overview_hover",
+        grade_changes=grade_change_markers(df, x_mode="protocol"),
     )
     st.altair_chart(
         chart,
@@ -393,7 +423,8 @@ def dual_line_chart(
     )
     st.caption(
         f"The readout box is always visible. Move the cursor horizontally across the graph to update the vertical guide and the time, grade, stage, {left_label}, and {right_label}; the last inspected sample remains displayed when the cursor leaves. "
-        f"Solid line / left axis: {left_label}. Dashed line / right axis: {right_label}."
+        f"Solid line / left axis: {left_label}. Dashed line / right axis: {right_label}. "
+        "Dark vertical markers show the actual/refined grade-change samples; the label above each marker is the elapsed time of that change."
     )
 
     st.markdown("#### Select a section for averages")
@@ -980,6 +1011,7 @@ def _compare_chart_spec(
     alignment: str,
     x_domain: tuple[float, float] | None = None,
     hover_name: str = "multi_hover",
+    grade_changes: pd.DataFrame | None = None,
 ) -> alt.LayerChart:
     left_domain = padded_axis_domain(plot["left_value"])
     right_domain = padded_axis_domain(plot["right_value"])
@@ -1057,7 +1089,29 @@ def _compare_chart_spec(
     layers: list[alt.Chart | alt.LayerChart] = [left, right]
     if alignment.startswith("Stage"):
         boundaries = pd.DataFrame({"x": np.arange(1, len(STAGE_GRADES_PERCENT), dtype=float)})
-        layers.append(alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.28).encode(x=x_enc))
+        layers.append(alt.Chart(boundaries).mark_rule(strokeDash=[5, 5], opacity=0.16).encode(x=x_enc))
+    if grade_changes is not None and not grade_changes.empty:
+        changes = grade_changes.copy()
+        if x_domain is not None:
+            changes = changes.loc[changes["x"].between(float(x_domain[0]), float(x_domain[1]), inclusive="both")].copy()
+        if not changes.empty:
+            if alignment.startswith("Stage"):
+                # Multiple files share the same normalized boundary X location.
+                # Combine their exact elapsed times into one tooltip/label per boundary.
+                grouped_rows = []
+                for xval, group in changes.groupby("x", sort=True):
+                    transition = str(group["transition"].iloc[0])
+                    times = "; ".join(f"{r.Condition}: {float(r.boundary_time_s):.1f}s" for r in group.itertuples())
+                    grouped_rows.append({"x": float(xval), "transition": transition, "times": times, "time_label": transition})
+                shown = pd.DataFrame(grouped_rows)
+                layers.append(alt.Chart(shown).mark_rule(strokeWidth=1.6, opacity=0.60, color="#555555").encode(
+                    x=x_enc, tooltip=[alt.Tooltip("transition:N", title="Grade change"), alt.Tooltip("times:N", title="Exact times")]))
+                layers.append(alt.Chart(shown).mark_text(angle=270, align="left", baseline="middle", dx=4, fontSize=9, color="#555555").encode(
+                    x=x_enc, y=alt.value(72), text="time_label:N", tooltip=[alt.Tooltip("times:N", title="Exact times")]))
+            else:
+                layers.append(alt.Chart(changes).mark_rule(strokeWidth=1.4, opacity=0.55).encode(
+                    x=x_enc, color=alt.Color("Condition:N", legend=None),
+                    tooltip=[alt.Tooltip("Condition:N"), alt.Tooltip("transition:N", title="Grade change"), alt.Tooltip("boundary_time_s:Q", title="Time (s)", format=".1f")]))
     layers.extend([selector, hover_rule, readout_bg, readout_line1, readout_line2])
     return alt.layer(*layers).resolve_scale(y="independent").properties(height=460)
 
@@ -1090,6 +1144,19 @@ def _compare_selected_summaries(
     return pd.DataFrame(meta_rows), summary_table
 
 
+
+def _comparison_grade_change_markers(analyses: dict[str, pd.DataFrame], alignment: str) -> pd.DataFrame:
+    parts: list[pd.DataFrame] = []
+    stage_aligned = str(alignment).startswith("Stage")
+    for condition, df in analyses.items():
+        part = grade_change_markers(df, x_mode="protocol" if stage_aligned else "elapsed")
+        if part.empty:
+            continue
+        part = part.copy()
+        part["Condition"] = str(condition)
+        parts.append(part)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
 def compare_dual_line_chart(
     analyses: dict[str, pd.DataFrame],
     left_label: str,
@@ -1110,6 +1177,7 @@ def compare_dual_line_chart(
         right_label,
         alignment,
         hover_name="multi_overview_hover",
+        grade_changes=_comparison_grade_change_markers(analyses, alignment),
     )
     st.altair_chart(
         chart,
@@ -1176,6 +1244,7 @@ def compare_dual_line_chart(
         alignment,
         x_domain=x_range,
         hover_name="multi_zoom_hover",
+        grade_changes=_comparison_grade_change_markers(analyses, alignment),
     )
     st.altair_chart(zoom_chart, width="stretch", key=f"multi_zoom_{alignment}_{left_variable}_{right_variable}")
     _comparison_graph_export_controls(

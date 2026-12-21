@@ -4,6 +4,7 @@ A simplified Streamlit version of Cycling FIT Lab focused on core cycling biomec
 
 ## Included variables
 
+- Graphs show vertical grade-change markers using the actual/refined stage-transition times, so hand-entered early/late grade changes are visible.
 - Cadence (rpm)
 - Power (W)
 - Crank torque (N*m)

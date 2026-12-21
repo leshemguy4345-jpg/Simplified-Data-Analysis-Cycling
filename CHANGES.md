@@ -206,3 +206,8 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Fixed a shift-labeling edge case where near-equivalent gear ratios seen on different chainrings could cause `gear_from` / `gear_to` to show an implausible front-chainring reversal.
 - Stable gear labels are now chosen locally within each contiguous detected state, preserving the phase-aware chainring path inferred for that part of the trial.
 - During increasing grade, displayed shift labels therefore cannot borrow a larger-chainring label from another part of the ride; the analogous protection applies during decreasing grade.
+
+## Grade-change markers
+- Added strong vertical grade-change markers to the main and zoomed single-file graphs.
+- Each single-file marker is labeled with the exact/refined elapsed time of the transition.
+- Comparison graphs now show grade-change markers too; stage-aligned comparisons expose each condition's exact transition times in the marker tooltip.
