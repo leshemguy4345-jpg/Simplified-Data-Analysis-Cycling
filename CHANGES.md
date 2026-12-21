@@ -137,3 +137,11 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Each crank-length sheet recreates the requested two-variable graph pairs with independent left/right Y-axes.
 - Grade (%) remains the default Excel X-axis and uses the same protocol-order grade labels on the comparison and individual crank sheets.
 - The supporting Graph Data sheet is hidden to keep the downloaded workbook focused on the charts.
+
+## Paired Sad/Happy transition analysis
+- Sad/Happy summaries are now paired by the same grade transition.
+- Increasing-grade transitions use the first Easier shift in the new stage as Sad.
+- Decreasing-grade transitions use the first Harder shift in the new stage as Sad.
+- Later shifts in the same stage no longer create additional Sad events.
+- Raw-data Sad/Happy highlighting now reflects the exact paired windows used in the summary.
+- Added a Paired transitions count to the summary for auditability.

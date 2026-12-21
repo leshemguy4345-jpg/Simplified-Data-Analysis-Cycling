@@ -12,7 +12,7 @@ from src.calculations import add_derived_variables
 from src.fit_parser import parse_fit_upload
 from src.folded import folded_difference_table, folded_stage_summary
 from src.exporters import comparison_crank_excel_bytes, comparison_graph_export_frame, graph_excel_bytes, raw_data_excel_bytes, single_graph_export_frame, tables_excel_bytes
-from gear_windows_clustered import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, bad_happy_summary, compare_bad_happy, gear_window_membership
+from gear_windows_clustered import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, paired_gear_windows, bad_happy_summary, compare_bad_happy, gear_window_membership
 from src.gearing import straight_block_teeth
 from src.interactive import section_metadata, section_summary, selected_section
 from src.multifile import add_stage_progress, stage_statistics
@@ -543,9 +543,9 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
 def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     st.subheader("5-second sad gear vs happy gear")
     st.caption(
-        "Happy gear = the final 5.0 s immediately before each grade change, representing the settled end of that grade stage. "
-        "Sad gear = the 5.0 s immediately before the first confirmed shift in a shift-decision cluster. "
-        "Any additional shifts within the next 10.0 s are grouped into that same decision, so corrective shifts do not create extra Sad windows."
+        "Happy gear = the final 5.0 s immediately before a specific grade change, representing steady state before that transition. "
+        "Sad gear = the 5.0 s immediately before the first expected-direction shift after that same grade change: Easier after an increasing-grade step and Harder after a decreasing-grade step. "
+        "Only matched grade transitions are used in the summary, so Sad and Happy means are directly comparable. Later shifts in the same stage are not additional Sad events."
     )
 
     scope_map = {
@@ -571,8 +571,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         "Happy gear SD": st.column_config.NumberColumn(format="%.3f"),
         "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
     })
-    sad = bad_gear_windows(df, window_s=5.0, scope=scope, cluster_s=10.0)
-    happy = happy_gear_windows(df, window_s=5.0, scope=scope)
+    sad, happy = paired_gear_windows(df, window_s=5.0, scope=scope, cluster_s=10.0)
 
     d1, d2, d3 = st.columns(3)
     if not summary.empty:
@@ -601,8 +600,9 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         ("Whole trial", "Whole trial", "Whole"),
     ]:
         all_phase_tables[f"{short} Summary"] = bad_happy_summary(df, window_s=5.0, scope=phase_scope, cluster_s=10.0)
-        all_phase_tables[f"{short} Sad events"] = bad_gear_windows(df, window_s=5.0, scope=phase_scope, cluster_s=10.0)
-        all_phase_tables[f"{short} Happy events"] = happy_gear_windows(df, window_s=5.0, scope=phase_scope)
+        phase_sad, phase_happy = paired_gear_windows(df, window_s=5.0, scope=phase_scope, cluster_s=10.0)
+        all_phase_tables[f"{short} Sad events"] = phase_sad
+        all_phase_tables[f"{short} Happy events"] = phase_happy
     d3.download_button(
         "Download all 3 sections Excel",
         tables_excel_bytes(all_phase_tables, title="Sad vs Happy gear - all grade sections"),
@@ -614,7 +614,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     c1, c2 = st.columns(2)
     with c1:
         with st.expander(f"Sad gear decisions ({len(sad)})", expanded=False):
-            st.caption("Each row is one rider decision. Later corrective shifts within 10 s of the first shift are grouped into that row.")
+            st.caption("Each row is the first expected-direction shift after one grade transition. Increasing grade expects Easier; decreasing grade expects Harder. Later shifts in that stage are not separate Sad events.")
             st.dataframe(sad, hide_index=True, width="stretch")
             if not sad.empty:
                 st.download_button(
@@ -626,7 +626,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
                 )
     with c2:
         with st.expander(f"Happy gear stage-end windows ({len(happy)})", expanded=False):
-            st.caption("Each row is the final 5 s before the next grade change.")
+            st.caption("Each row is the final 5 s before the same grade transition represented by its paired Sad event.")
             st.dataframe(happy, hide_index=True, width="stretch")
             if not happy.empty:
                 st.download_button(
@@ -1296,7 +1296,7 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Happy = final 5 s before each grade change. Sad = final 5 s before the first shift in each decision cluster; later shifts within 10 s are grouped into that same decision. Results are split by grade phase for each condition.")
+        st.caption("Happy = final 5 s before a grade transition. Sad = final 5 s before the first expected-direction shift after that same transition (Easier after increasing grade, Harder after decreasing grade). Only matched transitions are compared.")
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),
@@ -1310,8 +1310,7 @@ def compare_mode() -> None:
                 sad_parts = []
                 happy_parts = []
                 for condition, condition_df in analyses.items():
-                    sad_part = bad_gear_windows(condition_df, window_s=5.0, scope=scope, cluster_s=10.0)
-                    happy_part = happy_gear_windows(condition_df, window_s=5.0, scope=scope)
+                    sad_part, happy_part = paired_gear_windows(condition_df, window_s=5.0, scope=scope, cluster_s=10.0)
                     if not sad_part.empty:
                         sad_part.insert(0, "Condition", condition)
                         sad_parts.append(sad_part)

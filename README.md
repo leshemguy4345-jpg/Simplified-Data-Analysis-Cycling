@@ -106,3 +106,6 @@ Excel downloads reproduce the website graph style for every requested pair: soli
 
 ### Multi-file crank comparison Excel download
 The comparison export creates a workbook organized for crank-length analysis. The first visible sheet compares all entered crank conditions variable-by-variable. Additional visible sheets are named for each entered crank length (for example `135`, `155`, and `175`) and contain the requested two-variable dual-axis graphs. Grade (%) is the default X-axis on both the comparison and individual crank sheets.
+
+### Paired Sad vs Happy gear analysis
+Sad and Happy windows are matched to the same protocol grade transition. Happy is the final 5 s before the transition. Sad is the final 5 s before the first expected-direction shift in the stage entered after that transition: Easier after an increasing-grade step and Harder after a decreasing-grade step. Later shifts in that stage are not additional Sad events. Phase-specific summaries therefore compare matched transitions rather than unrelated collections of shifts and stage ends.
