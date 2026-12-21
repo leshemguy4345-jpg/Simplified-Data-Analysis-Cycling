@@ -49,7 +49,8 @@ def test_comparison_graph_export_keeps_each_condition():
 
 def _chart_xml(payload: bytes) -> list[str]:
     with ZipFile(BytesIO(payload)) as zf:
-        names = sorted(name for name in zf.namelist() if name.startswith("xl/charts/chart") and name.endswith(".xml"))
+        names = [name for name in zf.namelist() if name.startswith("xl/charts/chart") and name.endswith(".xml")]
+        names.sort(key=lambda name: int(re.search(r"chart(\d+)\.xml$", name).group(1)))
         return [zf.read(name).decode("utf-8") for name in names]
 
 
@@ -74,7 +75,7 @@ def test_excel_export_pairs_selected_variables_into_dual_axis_chart():
     assert "dash" in xml.lower()
 
 
-def test_excel_axis_limits_match_website_padded_domain_rule():
+def test_excel_axis_limits_are_rounded_from_website_padded_domain_rule():
     data = single_graph_export_frame(
         sample_df(),
         {"Cadence (rpm)": "cadence", "Power (W)": "power"},
@@ -86,10 +87,11 @@ def test_excel_axis_limits_match_website_padded_domain_rule():
         x_column="Grade (%)",
     )
     xml = _chart_xml(payload)[0]
-    # Cadence visible values are 80..83 -> 12% padding of span 3 = 0.36.
-    # Power visible values are 200..215 -> 12% padding of span 15 = 1.8.
-    for expected in (79.64, 83.36, 198.2, 216.8):
-        assert re.search(rf'val="{expected:g}"', xml)
+    # Website padded domains are rounded for downloaded chart axes.
+    # Cadence: 79.64..83.36 -> 80..83. Power: 198.2..216.8 -> 198..217.
+    for expected in (80.0, 83.0, 198.0, 217.0):
+        assert re.search(rf'val="{expected:g}(?:\.0)?"', xml)
+    assert 'formatCode="0"' in xml
 
 
 def test_excel_more_than_two_variables_creates_paired_charts():
@@ -324,3 +326,74 @@ def test_each_crank_sheet_uses_requested_dual_axis_pairs():
     assert all(xml.count("<c:ser>") == 2 for xml in charts[2:])
     assert all(xml.count("<c:valAx>") >= 2 for xml in charts[2:])
     assert all("dash" in xml.lower() for xml in charts[2:])
+
+
+def test_crank_sheet_axes_reuse_shared_rounded_comparison_domains():
+    from src.exporters import comparison_crank_excel_bytes
+
+    def condition(name, cadence_values, ratio_values, torque_values, omega_values):
+        base = sample_df().iloc[:4].copy()
+        base["cadence"] = cadence_values
+        base["torque"] = torque_values
+        base["matched_gear_ratio"] = ratio_values
+        base["crank_angular_velocity_rad_s"] = omega_values
+        return comparison_graph_export_frame(
+            {name: base},
+            {
+                "Matched gear ratio": "matched_gear_ratio",
+                "Cadence (rpm)": "cadence",
+                "Crank torque (N*m)": "torque",
+                "Crank angular velocity (rad/s)": "crank_angular_velocity_rad_s",
+            },
+            alignment="Elapsed time",
+        )
+
+    data = pd.concat([
+        condition("135", [70, 72, 74, 76], [1.4, 1.5, 1.6, 1.7], [17.2, 18.0, 18.8, 19.6], [7.3, 7.5, 7.7, 8.0]),
+        condition("155", [80, 82, 84, 86], [1.8, 1.9, 2.0, 2.1], [20.1, 21.0, 21.9, 22.8], [8.4, 8.6, 8.8, 9.0]),
+        condition("175", [92, 94, 96, 98], [2.2, 2.3, 2.4, 2.5], [23.5, 24.4, 25.3, 26.2], [9.6, 9.8, 10.0, 10.2]),
+    ], ignore_index=True)
+
+    payload = comparison_crank_excel_bytes(
+        data,
+        ["Matched gear ratio", "Cadence (rpm)", "Crank torque (N*m)", "Crank angular velocity (rad/s)"],
+        title="Shared axes",
+        x_column="Grade (%)",
+        graph_pairs=[
+            ("Matched gear ratio", "Cadence (rpm)"),
+            ("Matched gear ratio", "Crank torque (N*m)"),
+            ("Matched gear ratio", "Crank angular velocity (rad/s)"),
+        ],
+        condition_cranks={"135": 135.0, "155": 155.0, "175": 175.0},
+    )
+    charts = _chart_xml(payload)
+
+    # Comparison charts are first, then each crank's three dual-axis charts.
+    # Every per-crank axis must reuse the corresponding rounded comparison
+    # domain, not recalculate its own range.
+    comparison_indices = {
+        "ratio": 0,
+        "cadence": 1,
+        "torque": 2,
+        "omega": 3,
+    }
+    per_crank_indices = {
+        "cadence": (4, 7, 10),
+        "torque": (5, 8, 11),
+        "omega": (6, 9, 12),
+    }
+
+    ratio_bounds = re.findall(r'<c:max val="([^"]+)"/><c:min val="([^"]+)"/>', charts[comparison_indices["ratio"]])[0]
+    for metric, cmp_idx in (("cadence", 1), ("torque", 2), ("omega", 3)):
+        metric_bounds = re.findall(r'<c:max val="([^"]+)"/><c:min val="([^"]+)"/>', charts[cmp_idx])[0]
+        for idx in per_crank_indices[metric]:
+            xml = charts[idx]
+            assert f'<c:max val="{ratio_bounds[0]}"/><c:min val="{ratio_bounds[1]}"/>' in xml
+            assert f'<c:max val="{metric_bounds[0]}"/><c:min val="{metric_bounds[1]}"/>' in xml
+
+    # Cadence uses whole-number tick labels; ratio, torque, and angular
+    # velocity use one decimal place.
+    assert 'formatCode="0"' in charts[1]
+    assert 'formatCode="0.0"' in charts[0]
+    assert 'formatCode="0.0"' in charts[2]
+    assert 'formatCode="0.0"' in charts[3]
