@@ -345,6 +345,242 @@ def graph_excel_bytes(
     return output.getvalue()
 
 
+def _safe_excel_sheet_name(name: str, used: set[str]) -> str:
+    """Return a unique Excel-safe worksheet name (<=31 chars)."""
+    raw = str(name).strip() or "Sheet"
+    for ch in '[]:*?/\\':
+        raw = raw.replace(ch, '-')
+    base = raw[:31]
+    candidate = base
+    i = 2
+    while candidate.lower() in {x.lower() for x in used}:
+        suffix = f"-{i}"
+        candidate = (base[:31-len(suffix)] + suffix)[:31]
+        i += 1
+    used.add(candidate)
+    return candidate
+
+
+def comparison_crank_excel_bytes(
+    data: pd.DataFrame,
+    variable_labels: list[str],
+    *,
+    title: str,
+    x_column: str,
+    condition_column: str = "Condition",
+    graph_pairs: list[tuple[str, str | None]] | None = None,
+    condition_cranks: Mapping[str, float] | None = None,
+) -> bytes:
+    """Create a comparison workbook with one sheet per crank length.
+
+    The first visible sheet compares every selected variable across conditions.
+    Each following visible sheet corresponds to one condition/crank length and
+    contains the requested website-style dual-axis graph pairs. A hidden data
+    sheet supports all charts. Grade-axis labels use the same sparse stage
+    labels on every sheet, so the individual crank sheets mirror the comparison
+    sheet's 0 -> peak -> 0 protocol axis.
+    """
+    import xlsxwriter
+
+    output = BytesIO()
+    workbook = xlsxwriter.Workbook(output, {"in_memory": True})
+
+    header_fmt = workbook.add_format({
+        "bold": True, "font_color": "white", "bg_color": "#1F4E78",
+        "border": 1, "align": "center",
+    })
+    info_fmt = workbook.add_format({"bold": True, "font_size": 14})
+    note_fmt = workbook.add_format({"font_color": "#666666", "italic": True})
+    num_fmt = workbook.add_format({"num_format": "0.000"})
+
+    export_data = data.copy()
+    if export_data.empty or condition_column not in export_data.columns:
+        ws = workbook.add_worksheet("Comparison")
+        ws.write("A1", title, info_fmt)
+        ws.write("A3", "No comparison rows are available.", note_fmt)
+        workbook.close()
+        return output.getvalue()
+
+    if x_column == "Grade (%)":
+        export_data["__Chart grade label"] = _grade_axis_labels(export_data)
+
+    columns = list(export_data.columns)
+    col_index = {name: idx for idx, name in enumerate(columns)}
+    valid_labels = [label for label in variable_labels if label in col_index]
+    if graph_pairs is None:
+        pairs = _pair_variables(valid_labels)
+    else:
+        pairs = [
+            (left, right if right in col_index else None)
+            for left, right in graph_pairs
+            if left in col_index
+        ]
+
+    # Unique variables in the order requested by the graph builder. The first
+    # comparison sheet uses one chart per variable so crank lengths are easy to compare.
+    comparison_variables: list[str] = []
+    for left, right in pairs:
+        for label in (left, right):
+            if label and label not in comparison_variables:
+                comparison_variables.append(label)
+    for label in valid_labels:
+        if label not in comparison_variables:
+            comparison_variables.append(label)
+
+    conditions = [str(x) for x in pd.unique(export_data[condition_column].dropna())]
+    color_by_condition = {
+        condition: _ALTAIR_COLORS[i % len(_ALTAIR_COLORS)]
+        for i, condition in enumerate(conditions)
+    }
+
+    used_sheet_names: set[str] = set()
+    comparison_name = _safe_excel_sheet_name(f"{len(conditions)} Cranks", used_sheet_names)
+    comparison_ws = workbook.add_worksheet(comparison_name)
+
+    condition_sheet_names: dict[str, str] = {}
+    crank_map = {str(k): float(v) for k, v in (condition_cranks or {}).items()}
+    for condition in conditions:
+        if condition in crank_map:
+            crank = crank_map[condition]
+            base = f"{crank:g}"
+        else:
+            base = condition
+        condition_sheet_names[condition] = _safe_excel_sheet_name(base, used_sheet_names)
+        workbook.add_worksheet(condition_sheet_names[condition])
+
+    data_ws = workbook.add_worksheet(_safe_excel_sheet_name("Graph Data", used_sheet_names))
+
+    # Data table lives on one hidden sheet. Charts explicitly include hidden data.
+    for col_idx, name in enumerate(columns):
+        data_ws.write(0, col_idx, name, header_fmt)
+    for row_idx, row in enumerate(export_data.itertuples(index=False, name=None), start=1):
+        for col_idx, value in enumerate(row):
+            clean = _excel_safe(value)
+            if isinstance(clean, float):
+                data_ws.write_number(row_idx, col_idx, clean, num_fmt)
+            elif isinstance(clean, int):
+                data_ws.write_number(row_idx, col_idx, clean)
+            elif clean is None:
+                data_ws.write_blank(row_idx, col_idx, None)
+            else:
+                data_ws.write(row_idx, col_idx, clean)
+    data_ws.freeze_panes(1, 0)
+    if len(export_data):
+        data_ws.autofilter(0, 0, len(export_data), max(0, len(columns) - 1))
+    for idx, name in enumerate(columns):
+        data_ws.set_column(idx, idx, min(max(len(str(name)) + 2, 12), 28))
+    if "__Chart grade label" in columns:
+        helper_idx = columns.index("__Chart grade label")
+        data_ws.set_column(helper_idx, helper_idx, None, None, {"hidden": True})
+    data_ws.hide()
+
+    category_column = "__Chart grade label" if x_column == "Grade (%)" else x_column
+    category_idx = col_index.get(category_column)
+    if category_idx is None:
+        workbook.close()
+        return output.getvalue()
+
+    def set_x_axis(chart):
+        if x_column == "Grade (%)":
+            chart.set_x_axis({
+                "name": "Grade (%)",
+                "label_position": "low",
+                "major_tick_mark": "none",
+                "interval_unit": 1,
+                "interval_tick": 1,
+                "line": {"color": "#888888", "width": 1},
+                "num_font": {"color": "#333333", "size": 10},
+                "name_font": {"color": "#333333", "bold": True},
+            })
+        else:
+            chart.set_x_axis({
+                "name": x_column,
+                "line": {"color": "#888888", "width": 1},
+                "num_font": {"color": "#333333"},
+                "name_font": {"color": "#333333", "bold": True},
+            })
+
+    def style_chart(chart, chart_title: str):
+        chart.set_title({"name": chart_title})
+        chart.set_legend({"position": "top"})
+        chart.set_chartarea({"fill": {"color": "#FFFFFF"}, "border": {"none": True}})
+        chart.set_plotarea({"fill": {"color": "#FFFFFF"}, "border": {"color": "#D9D9D9"}})
+        chart.set_size({"width": 820, "height": 430})
+        chart.show_hidden_data()
+        set_x_axis(chart)
+
+    # First sheet: one comparison chart per variable, with one line per crank/condition.
+    comparison_ws.write("A1", title, info_fmt)
+    comparison_ws.write("A2", "Comparison across crank lengths")
+    comparison_ws.write("A3", f"X axis: {x_column}")
+    comparison_ws.write("A4", "Each chart overlays all crank-length conditions for one variable.", note_fmt)
+
+    for chart_idx, variable in enumerate(comparison_variables):
+        chart = workbook.add_chart({"type": "line"})
+        var_idx = col_index[variable]
+        for condition, first, last in _series_rows(export_data, condition_column):
+            if condition is None:
+                continue
+            chart.add_series({
+                "name": str(condition),
+                "categories": [data_ws.name, first, category_idx, last, category_idx],
+                "values": [data_ws.name, first, var_idx, last, var_idx],
+                "line": {"color": color_by_condition[str(condition)], "width": 2.0},
+            })
+        _set_website_axis(chart, axis="y", label=variable, domain=_website_axis_domain(export_data[variable]))
+        style_chart(chart, variable)
+        row = 7 + (chart_idx // 2) * 23
+        col = 0 if chart_idx % 2 == 0 else 13
+        comparison_ws.insert_chart(row, col, chart)
+
+    # Individual sheets: requested dual-axis graph pairs for that crank length.
+    for condition in conditions:
+        ws = workbook.worksheets().get_by_name(condition_sheet_names[condition]) if False else None
+        # XlsxWriter does not expose a name lookup helper consistently, so retain the
+        # worksheet object from workbook.worksheets() by matching its name.
+        ws = next(sheet for sheet in workbook.worksheets() if sheet.name == condition_sheet_names[condition])
+        subset = export_data.loc[export_data[condition_column].astype(str).eq(condition)].copy()
+        if subset.empty:
+            continue
+        rows = np.flatnonzero(export_data[condition_column].astype(str).eq(condition).to_numpy())
+        first = int(rows[0]) + 1
+        last = int(rows[-1]) + 1
+
+        crank_text = f"{crank_map[condition]:g} mm" if condition in crank_map else condition
+        ws.write("A1", f"Crank length: {crank_text}", info_fmt)
+        ws.write("A2", f"Condition: {condition}")
+        ws.write("A3", f"X axis: {x_column}")
+        ws.write("A4", "Solid line = left axis; dashed line = right axis.", note_fmt)
+
+        for chart_idx, (left_var, right_var) in enumerate(pairs):
+            chart = workbook.add_chart({"type": "line"})
+            left_idx = col_index[left_var]
+            chart.add_series({
+                "name": left_var,
+                "categories": [data_ws.name, first, category_idx, last, category_idx],
+                "values": [data_ws.name, first, left_idx, last, left_idx],
+                "line": {"color": "#4C78A8", "width": 2.0},
+            })
+            if right_var:
+                right_idx = col_index[right_var]
+                chart.add_series({
+                    "name": right_var,
+                    "categories": [data_ws.name, first, category_idx, last, category_idx],
+                    "values": [data_ws.name, first, right_idx, last, right_idx],
+                    "y2_axis": True,
+                    "line": {"color": "#E45756", "width": 2.0, "dash_type": "dash"},
+                })
+            _set_website_axis(chart, axis="y", label=left_var, domain=_website_axis_domain(subset[left_var]))
+            if right_var:
+                _set_website_axis(chart, axis="y2", label=right_var, domain=_website_axis_domain(subset[right_var]))
+            chart_title = left_var if not right_var else f"{left_var} + {right_var}"
+            style_chart(chart, chart_title)
+            ws.insert_chart(5 + chart_idx * 23, 1, chart)
+
+    workbook.close()
+    return output.getvalue()
+
+
 def tables_excel_bytes(tables: Mapping[str, pd.DataFrame], *, title: str | None = None) -> bytes:
     """Create a simple formatted workbook containing one worksheet per table."""
     import xlsxwriter
