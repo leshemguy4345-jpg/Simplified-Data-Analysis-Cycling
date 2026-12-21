@@ -145,3 +145,11 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Later shifts in the same stage no longer create additional Sad events.
 - Raw-data Sad/Happy highlighting now reflects the exact paired windows used in the summary.
 - Added a Paired transitions count to the summary for auditability.
+
+## Shared rounded Y-axes across crank comparison sheets
+- Downloaded Excel graph Y-axis limits are now rounded to clean values.
+- Cadence, power, speed, and other larger-scale variables use whole-number axis labels.
+- Gear ratio, crank torque, crank angular velocity, pedal path velocity, and cyclic velocity use one decimal place.
+- The full multi-crank comparison determines one shared Y-axis range for each variable.
+- Every individual crank-length sheet reuses those exact comparison-axis limits, so 135, 155, and 175 mm graphs can be compared directly without scale changes.
+- Full regression suite: 104 tests passing.
