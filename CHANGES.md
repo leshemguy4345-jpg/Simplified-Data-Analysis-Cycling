@@ -1,3 +1,10 @@
+## Cadence-extreme Sad windows with 5-second shift clustering
+- Sad gear now searches the **5 seconds before a distinct shift decision** and selects the contiguous **3-second interval with the lowest mean cadence during increasing grade** or **highest mean cadence during decreasing grade**.
+- All Sad variables are averaged over that selected 3-second interval, not necessarily the final 3 seconds before the shift.
+- Rapid follow-up shifts are now grouped again: if shifts are separated by **5 seconds or less**, they are treated as the same gear-search cluster and only the first shift can create a Sad event.
+- Added Sad event audit fields for search-window timing, selected-window timing, shift-cluster size, grouped follow-up shifts, and the selected cadence mean.
+- Updated raw-data highlighting so red rows match the newly selected cadence-extreme Sad intervals.
+
 ## 3-second Sad windows for every qualifying shift
 - Changed Sad gear from 5 seconds to the final **3 seconds** before each qualifying shift.
 - Happy gear remains the final **5 seconds** before each scheduled 60-second stage boundary.

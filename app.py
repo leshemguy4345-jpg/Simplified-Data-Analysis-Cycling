@@ -541,11 +541,12 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         st.download_button("Download folded comparison table CSV", diff.to_csv(index=False).encode(), "folded_comparison_table.csv", "text/csv", key=f"{key_prefix}_fold_table_dl")
 
 def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
-    st.subheader("3-second sad gear vs 5-second happy gear")
+    st.subheader("Cadence-selected sad gear vs 5-second happy gear")
     st.caption(
         "Happy gear = the final 5.0 s immediately before each scheduled stage boundary, representing steady state. "
-        "Sad gear = the 3.0 s immediately before every qualifying shift: Easier during increasing grade and Harder during decreasing grade. "
-        "Every qualifying shift can create its own Sad window, even when another shift happened only a few seconds earlier."
+        "Sad gear = the cadence-extreme 3.0 s interval within the 5.0 s before a distinct shift decision: "
+        "lowest cadence while grade increases, highest cadence while grade decreases. "
+        "Shifts separated by 5.0 s or less are treated as one gear-search cluster, so only the first shift can create a Sad window."
     )
 
     scope_map = {
@@ -614,7 +615,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     c1, c2 = st.columns(2)
     with c1:
         with st.expander(f"Sad gear shift windows ({len(sad)})", expanded=False):
-            st.caption("Each row is the 3 s immediately before one qualifying shift. Increasing grade uses Easier shifts and decreasing grade uses Harder shifts. Nearby shifts are not suppressed; each qualifying shift can have its own Sad window.")
+            st.caption("Each row is the selected 3 s cadence-extreme interval within the 5 s before one distinct shift decision. Increasing grade uses the lowest-cadence 3 s before an Easier shift; decreasing grade uses the highest-cadence 3 s before a Harder shift. Follow-up shifts within 5 s are grouped and do not create another Sad event.")
             st.dataframe(sad, hide_index=True, width="stretch")
             if not sad.empty:
                 st.download_button(
@@ -1296,7 +1297,7 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = final 3 s before every qualifying shift (Easier while grade increases, Harder while grade decreases). Each qualifying shift can contribute its own Sad window.")
+        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = the cadence-extreme 3 s interval within the 5 s before each distinct shift decision: lowest cadence before an Easier shift during increasing grade, highest cadence before a Harder shift during decreasing grade. Follow-up shifts within 5 s are grouped.")
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),
@@ -1351,7 +1352,7 @@ def compare_mode() -> None:
 
 
 st.title("Cycling FIT Lab Simple")
-st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, and 3-second sad-gear vs 5-second happy-gear windows.")
+st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, cadence-selected Sad gear windows, and 5-second Happy gear windows.")
 st.info("FIT files can contain GPS/location and timestamps. This simplified app displays and exports only the selected cycling-analysis fields, not GPS coordinates.")
 mode = st.radio("Analysis mode", ["Single FIT file", "Compare 2-3 FIT files"], horizontal=True)
 if mode == "Single FIT file":

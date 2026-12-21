@@ -20,6 +20,8 @@ CORE_VARIABLES: dict[str, tuple[str, str]] = {
 
 PHASE_SCOPES = ("Increasing", "Decreasing", "Whole trial")
 DEFAULT_SAD_WINDOW_S = 3.0
+DEFAULT_SAD_SEARCH_S = 5.0
+DEFAULT_SHIFT_CLUSTER_S = 5.0
 DEFAULT_HAPPY_WINDOW_S = 5.0
 
 
@@ -34,6 +36,23 @@ def _first_finite(df: pd.DataFrame, column: str, default: float) -> float:
     return float(vals.iloc[0]) if len(vals) else float(default)
 
 
+def _interval_means(
+    df: pd.DataFrame,
+    start_s: float,
+    end_s: float,
+    variables: Mapping[str, tuple[str, str]],
+) -> tuple[dict[str, float], int]:
+    """Mean values in [start_s, end_s), excluding the end sample."""
+    t = _numeric(df, "elapsed_time_s")
+    mask = t.ge(float(start_s)) & t.lt(float(end_s))
+    subset = df.loc[mask]
+    means: dict[str, float] = {}
+    for label, (column, _units) in variables.items():
+        vals = _numeric(subset, column).dropna()
+        means[label] = float(vals.mean()) if len(vals) else np.nan
+    return means, int(mask.sum())
+
+
 def _window_means(
     df: pd.DataFrame,
     event_time_s: float,
@@ -41,14 +60,88 @@ def _window_means(
     variables: Mapping[str, tuple[str, str]],
 ) -> tuple[dict[str, float], int]:
     """Mean values in [event_time-window_s, event_time), excluding the event sample."""
+    return _interval_means(
+        df,
+        float(event_time_s) - float(window_s),
+        float(event_time_s),
+        variables,
+    )
+
+
+def _shift_clusters_by_gap(stage_shifts: pd.DataFrame, cluster_s: float) -> list[pd.DataFrame]:
+    """Group shifts until there is a quiet gap longer than ``cluster_s``.
+
+    This treats rapid sequential shifts as one gear-search episode. A new Sad
+    decision can only start after more than ``cluster_s`` seconds with no shift.
+    """
+    if stage_shifts.empty:
+        return []
+    work = stage_shifts.sort_values("__event_time").reset_index(drop=True)
+    if float(cluster_s) <= 0:
+        return [work.iloc[[i]].copy() for i in range(len(work))]
+
+    clusters: list[pd.DataFrame] = []
+    start = 0
+    previous_t = float(work.iloc[0]["__event_time"])
+    for i in range(1, len(work)):
+        current_t = float(work.iloc[i]["__event_time"])
+        if current_t - previous_t > float(cluster_s):
+            clusters.append(work.iloc[start:i].copy())
+            start = i
+        previous_t = current_t
+    clusters.append(work.iloc[start:].copy())
+    return clusters
+
+
+def _extreme_cadence_subwindow(
+    df: pd.DataFrame,
+    event_time_s: float,
+    stage_start_s: float,
+    phase: str,
+    window_s: float,
+    search_s: float,
+) -> tuple[float, float, float, int] | None:
+    """Choose the cadence-extreme contiguous Sad window before a shift.
+
+    Search the ``search_s`` seconds before the shift, constrained to the current
+    protocol stage. During Increasing grade choose the ``window_s`` interval with
+    the lowest mean cadence; during Decreasing grade choose the highest. Ties are
+    resolved toward the later interval, closer to the actual shift decision.
+    """
+    if "elapsed_time_s" not in df.columns or "cadence" not in df.columns:
+        return None
+
+    event_time = float(event_time_s)
+    window = float(window_s)
+    search = float(search_s)
+    search_start = max(float(stage_start_s), event_time - search)
+    latest_start = event_time - window
+    if latest_start < search_start - 1e-9:
+        return None
+
     t = _numeric(df, "elapsed_time_s")
-    mask = t.ge(float(event_time_s) - float(window_s)) & t.lt(float(event_time_s))
-    subset = df.loc[mask]
-    means: dict[str, float] = {}
-    for label, (column, _units) in variables.items():
-        vals = _numeric(subset, column).dropna()
-        means[label] = float(vals.mean()) if len(vals) else np.nan
-    return means, int(mask.sum())
+    cadence = _numeric(df, "cadence")
+    observed = t.loc[t.ge(search_start) & t.le(latest_start) & t.lt(event_time)].dropna().tolist()
+    starts = sorted({float(search_start), float(latest_start), *[float(x) for x in observed]})
+
+    candidates: list[tuple[float, float, float, int]] = []
+    for start in starts:
+        end = start + window
+        if end > event_time + 1e-9:
+            continue
+        mask = t.ge(start) & t.lt(end) & t.ge(float(stage_start_s)) & t.lt(event_time)
+        vals = cadence.loc[mask].dropna()
+        if vals.empty:
+            continue
+        candidates.append((start, end, float(vals.mean()), int(mask.sum())))
+
+    if not candidates:
+        return None
+
+    phase_text = str(phase)
+    if phase_text == "Decreasing":
+        return max(candidates, key=lambda x: (x[2], x[0]))
+    return min(candidates, key=lambda x: (x[2], -x[0]))
 
 
 def _normalize_scope(scope: str | None) -> str | None:
@@ -225,8 +318,8 @@ def _clusters_from_expected_shifts(
     return clusters
 
 
-def shift_decision_clusters(df: pd.DataFrame, cluster_s: float = 10.0) -> pd.DataFrame:
-    """Return generic first-shift clusters anchored to a 10 s decision window."""
+def shift_decision_clusters(df: pd.DataFrame, cluster_s: float = DEFAULT_SHIFT_CLUSTER_S) -> pd.DataFrame:
+    """Return generic first-shift clusters using the configured decision window."""
     shifts = _confirmed_shifts(df)
     if shifts.empty:
         return pd.DataFrame()
@@ -255,17 +348,21 @@ def bad_gear_windows(
     window_s: float = DEFAULT_SAD_WINDOW_S,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 0.0,
+    cluster_s: float = DEFAULT_SHIFT_CLUSTER_S,
+    search_s: float = DEFAULT_SAD_SEARCH_S,
 ) -> pd.DataFrame:
-    """Return one Sad window for every qualifying shift.
+    """Return cadence-extreme Sad windows for distinct shift decisions.
 
-    Sad gear is the ``window_s`` seconds immediately before each shift in the
-    physiologically expected direction: Easier while grade is increasing and
-    Harder while grade is decreasing. Every qualifying shift is its own Sad
-    event, even when another shift happened only a few seconds earlier.
+    A Sad decision is the first shift after a quiet gap longer than ``cluster_s``.
+    Rapid follow-up shifts within the cluster are treated as the same attempt to
+    find a better gear and do not create additional Sad events. The first shift
+    must be in the physiologically expected direction: Easier while grade is
+    increasing, Harder while grade is decreasing.
 
-    ``cluster_s`` is retained only for backward API compatibility and is no
-    longer used to suppress nearby shifts.
+    For each qualifying decision, search the ``search_s`` seconds before the
+    shift and select the contiguous ``window_s`` interval with the most extreme
+    cadence: lowest during Increasing grade, highest during Decreasing grade.
+    All reported variables are averaged over that selected interval.
     """
     variables = CORE_VARIABLES if variables is None else variables
     transitions = _filter_scope(_nominal_transitions(df), scope)
@@ -279,34 +376,59 @@ def bad_gear_windows(
         stage_start = float(transition["Stage start (s)"])
         stage_end = float(transition["Stage end (s)"])
         expected = str(transition["Expected shift direction"])
+        phase = str(transition["Phase"])
 
         stage_shifts = shifts.loc[
             shifts["__event_time"].ge(stage_start)
             & shifts["__event_time"].lt(stage_end)
-        ].copy()
+        ].sort_values("__event_time").copy()
         if stage_shifts.empty or "gear_shift_direction" not in stage_shifts.columns:
             continue
-        expected_shifts = stage_shifts.loc[
-            stage_shifts["gear_shift_direction"].astype("string").eq(expected)
-        ].sort_values("__event_time").copy()
-        if expected_shifts.empty:
-            continue
 
-        for decision_number, (_, event) in enumerate(expected_shifts.iterrows(), start=1):
-            event_time = float(event["__event_time"])
-            means, n_samples = _window_means(df, event_time, window_s, variables)
+        decision_number = 0
+        for cluster_number, cluster in enumerate(
+            _shift_clusters_by_gap(stage_shifts, cluster_s),
+            start=1,
+        ):
+            first = cluster.iloc[0]
+            first_direction = str(first.get("gear_shift_direction", ""))
+            if first_direction != expected:
+                continue
+
+            event_time = float(first["__event_time"])
+            selected = _extreme_cadence_subwindow(
+                df,
+                event_time_s=event_time,
+                stage_start_s=stage_start,
+                phase=phase,
+                window_s=window_s,
+                search_s=search_s,
+            )
+            if selected is None:
+                continue
+            selected_start, selected_end, cadence_score, _cadence_samples = selected
+            means, n_samples = _interval_means(
+                df, selected_start, selected_end, variables
+            )
+            decision_number += 1
             row: dict[str, object] = {
                 "Event": "Sad gear",
-                "Phase": transition["Phase"],
+                "Phase": phase,
                 "Event time (s)": event_time,
-                "Window start (s)": event_time - float(window_s),
-                "Window end (s)": event_time,
+                "Search window start (s)": max(stage_start, event_time - float(search_s)),
+                "Search window end (s)": event_time,
+                "Window start (s)": float(selected_start),
+                "Window end (s)": float(selected_end),
                 "Samples": n_samples,
                 "Decision in stage": int(decision_number),
+                "Shift cluster in stage": int(cluster_number),
+                "Shifts in cluster": int(len(cluster)),
+                "Additional shifts grouped": int(max(0, len(cluster) - 1)),
+                "Cluster end time (s)": float(cluster["__event_time"].max()),
                 "Expected shift direction": expected,
-                "Shift direction": event.get("gear_shift_direction", pd.NA),
-                "Gear from": event.get("gear_from", pd.NA),
-                "Gear to": event.get("gear_to", pd.NA),
+                "Shift direction": first.get("gear_shift_direction", pd.NA),
+                "Gear from": first.get("gear_from", pd.NA),
+                "Gear to": first.get("gear_to", pd.NA),
                 "Stage": stage,
                 "Grade from (%)": float(transition["Previous grade (%)"]),
                 "Grade to (%)": float(transition["Grade (%)"]),
@@ -314,6 +436,12 @@ def bad_gear_windows(
                 "Transition": transition["Transition"],
                 "Stage start (s)": stage_start,
                 "Stage end (s)": stage_end,
+                "Sad cadence criterion": (
+                    "Lowest 3 s mean cadence within prior 5 s"
+                    if phase == "Increasing"
+                    else "Highest 3 s mean cadence within prior 5 s"
+                ),
+                "Selected cadence mean (rpm)": float(cadence_score),
             }
             row.update(means)
             rows.append(row)
@@ -383,16 +511,17 @@ def paired_gear_windows(
     window_s: float | None = None,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 0.0,
+    cluster_s: float = DEFAULT_SHIFT_CLUSTER_S,
     sad_window_s: float = DEFAULT_SAD_WINDOW_S,
     happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return all Sad shift windows and scheduled Happy steady-state windows.
 
-    Sad and Happy intentionally use different default lengths: 3 s before each
-    qualifying shift for Sad, and 5 s before each scheduled stage boundary for
-    Happy. ``window_s`` is retained as a backward-compatible override that sets
-    both lengths to the same value.
+    Sad and Happy intentionally use different default lengths. Sad selects the
+    cadence-extreme 3 s interval within the 5 s before each distinct shift
+    decision, while Happy uses 5 s before each scheduled stage boundary.
+    ``window_s`` is retained as a backward-compatible override that sets both
+    analysis lengths to the same value.
     """
     variables = CORE_VARIABLES if variables is None else variables
     sad_len, happy_len = _resolved_window_lengths(window_s, sad_window_s, happy_window_s)
@@ -406,11 +535,11 @@ def bad_happy_summary(
     window_s: float | None = None,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 0.0,
+    cluster_s: float = DEFAULT_SHIFT_CLUSTER_S,
     sad_window_s: float = DEFAULT_SAD_WINDOW_S,
     happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> pd.DataFrame:
-    """Summary across all 3 s Sad windows and 5 s Happy windows by default."""
+    """Summary across cadence-selected 3 s Sad windows and 5 s Happy windows."""
     variables = CORE_VARIABLES if variables is None else variables
     sad, happy = paired_gear_windows(
         df,
@@ -444,7 +573,7 @@ def bad_happy_summary(
 def gear_window_membership(
     df: pd.DataFrame,
     window_s: float | None = None,
-    cluster_s: float = 0.0,
+    cluster_s: float = DEFAULT_SHIFT_CLUSTER_S,
     scope: str | None = None,
     sad_window_s: float = DEFAULT_SAD_WINDOW_S,
     happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
@@ -494,7 +623,7 @@ def compare_bad_happy(
     window_s: float | None = None,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 0.0,
+    cluster_s: float = DEFAULT_SHIFT_CLUSTER_S,
     sad_window_s: float = DEFAULT_SAD_WINDOW_S,
     happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> pd.DataFrame:

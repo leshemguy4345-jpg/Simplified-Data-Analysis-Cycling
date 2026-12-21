@@ -20,7 +20,7 @@ A simplified Streamlit version of Cycling FIT Lab focused on core cycling biomec
 - Compare 2-3 FIT files
 - Stage-aligned or elapsed-time file comparison
 - Folded increasing vs decreasing grade comparison
-- 3-second **Sad gear** windows: mean of each variable during the 3 s immediately before every qualifying shift (Easier while grade increases, Harder while grade decreases)
+- **Sad gear** windows: for each distinct shift decision, search the 5 s before the first shift and select the cadence-extreme contiguous 3 s window (lowest cadence during increasing grade, highest cadence during decreasing grade). Follow-up shifts separated by 5 s or less are grouped into the same gear-search cluster.
 - 5-second **Happy gear** windows: mean of each variable during the 5 s immediately before every scheduled protocol stage boundary
 - Sad/Happy summaries split into **Increasing grade**, **Decreasing grade**, and **Whole trial**
 - Event-level and summary CSV downloads
@@ -96,8 +96,8 @@ Excel downloads reproduce the website graph style for every requested pair: soli
 
 ## Current Sad/Happy gear definitions
 - **Happy gear** = the final 5 seconds before each scheduled stage boundary on the fixed protocol clock. With 60-second stages, the windows are 55-60, 115-120, 175-180 s, etc.
-- **Sad gear** = the final 3 seconds before every qualifying shift. Increasing grade uses Easier shifts; decreasing grade uses Harder shifts.
-- Every qualifying shift can create its own Sad window. Nearby shifts are not grouped or suppressed.
+- **Sad gear** = the cadence-extreme 3-second interval within the 5 seconds before a distinct qualifying shift decision. Increasing grade uses the lowest-cadence 3 s before an Easier shift; decreasing grade uses the highest-cadence 3 s before a Harder shift.
+- Follow-up shifts separated by 5 seconds or less are treated as the same gear-search cluster, so only the first shift can create a Sad event.
 - Sad and Happy counts are intentionally allowed to differ because there is one Happy window per scheduled grade transition but there may be zero, one, or multiple qualifying shifts in a stage.
 - Raw-data red/green audit highlighting uses these exact 3 s Sad and 5 s Happy windows.
 - Single-file analysis can be viewed as Increasing grade, Decreasing grade, or Whole trial, and all three sections can be downloaded together.
@@ -108,8 +108,8 @@ The comparison export creates a workbook organized for crank-length analysis. Th
 Downloaded Y-axis limits are rounded for readability and shared across crank lengths. The multi-crank comparison determines the range for each variable once, and the 135/155/175 sheets reuse those exact limits. Cadence, power, speed, and similar larger-scale variables use whole-number axis labels. Gear ratio, crank torque, crank angular velocity, pedal path velocity, and cyclic velocity use one decimal place. This keeps every crank-length graph on the same visual scale as the comparison sheet.
 
 ### Sad vs Happy gear analysis
-Happy and Sad are summarized as separate collections of windows within the selected phase. Happy contributes one scheduled 5 s steady-state window per grade transition. Sad contributes one 3 s window for every qualifying shift in the expected direction. Multiple qualifying shifts in the same stage remain separate Sad events.
+Happy and Sad are summarized as separate collections of windows within the selected phase. Happy contributes one scheduled 5 s steady-state window per grade transition. Sad contributes one cadence-selected 3 s window for each distinct shift cluster in the expected direction. A new Sad event requires more than 5 s without another shift.
 ### Happy and Sad gear timing
 Happy gear uses the fixed protocol clock. For the default 60-second stages the windows are 55-60, 115-120, 175-180 s, and so on, even if a manually entered grade change is detected a few seconds late or early in the FIT file.
 
-Sad gear uses the 3 seconds immediately before every qualifying shift. During increasing grade, qualifying shifts are Easier. During decreasing grade, qualifying shifts are Harder. A second qualifying shift a few seconds later receives its own separate 3-second Sad window.
+Sad gear searches the 5 seconds before the first shift in each distinct gear-search cluster. During increasing grade it selects the contiguous 3 s with the lowest mean cadence before an Easier shift. During decreasing grade it selects the contiguous 3 s with the highest mean cadence before a Harder shift. Follow-up shifts separated by 5 s or less are grouped and do not receive another Sad window.
