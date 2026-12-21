@@ -546,7 +546,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         "Happy gear = the final 5.0 s immediately before each scheduled stage boundary, representing steady state. "
         "Sad gear = the cadence-extreme 3.0 s interval within the 5.0 s before a distinct shift decision: "
         "lowest cadence while grade increases, highest cadence while grade decreases. "
-        "Shifts separated by 5.0 s or less are treated as one gear-search cluster, so only the first shift can create a Sad window."
+        "Each gear-search cluster is anchored to its first shift and lasts 5.0 s. Any additional shift inside that fixed 5.0 s window is part of the same cluster and does not create another Sad window."
     )
 
     scope_map = {

@@ -1,3 +1,10 @@
+## Fixed first-shift clustering + exact pre-shift Sad timing
+- Gear-search clusters are now **anchored to the first visible shift sample** and last a fixed 5 seconds; a follow-up shift does not extend the cluster.
+- A second shift inside that fixed 5-second cluster does **not** create or extend a Sad window.
+- A later shift occurring after the first-shift + 5-second boundary can start a new Sad decision, even if it is close to the previous follow-up shift.
+- Sad timing now uses the exact `elapsed_time_s` of the displayed `gear_shift` row, keeping the red raw-data highlight aligned with the shift checkbox the user sees.
+- The Sad 3-second interval is still selected anywhere inside the 5 seconds before the first shift: lowest mean cadence during increasing grade, highest mean cadence during decreasing grade.
+
 ## Cadence-extreme Sad windows with 5-second shift clustering
 - Sad gear now searches the **5 seconds before a distinct shift decision** and selects the contiguous **3-second interval with the lowest mean cadence during increasing grade** or **highest mean cadence during decreasing grade**.
 - All Sad variables are averaged over that selected 3-second interval, not necessarily the final 3 seconds before the shift.

@@ -69,10 +69,14 @@ def _window_means(
 
 
 def _shift_clusters_by_gap(stage_shifts: pd.DataFrame, cluster_s: float) -> list[pd.DataFrame]:
-    """Group shifts until there is a quiet gap longer than ``cluster_s``.
+    """Group shifts into fixed windows anchored to the first shift.
 
-    This treats rapid sequential shifts as one gear-search episode. A new Sad
-    decision can only start after more than ``cluster_s`` seconds with no shift.
+    A cluster begins at its first shift and includes every subsequent shift up to
+    ``cluster_s`` seconds after that first shift. The window does not extend when
+    another shift occurs inside the cluster. This matches the interpretation that
+    rapid follow-up shifts are part of the same attempt to find a better gear,
+    while a later shift more than ``cluster_s`` seconds after the first shift is a
+    new decision.
     """
     if stage_shifts.empty:
         return []
@@ -81,15 +85,15 @@ def _shift_clusters_by_gap(stage_shifts: pd.DataFrame, cluster_s: float) -> list
         return [work.iloc[[i]].copy() for i in range(len(work))]
 
     clusters: list[pd.DataFrame] = []
-    start = 0
-    previous_t = float(work.iloc[0]["__event_time"])
-    for i in range(1, len(work)):
-        current_t = float(work.iloc[i]["__event_time"])
-        if current_t - previous_t > float(cluster_s):
-            clusters.append(work.iloc[start:i].copy())
-            start = i
-        previous_t = current_t
-    clusters.append(work.iloc[start:].copy())
+    i = 0
+    while i < len(work):
+        first_t = float(work.iloc[i]["__event_time"])
+        end_t = first_t + float(cluster_s)
+        j = i + 1
+        while j < len(work) and float(work.iloc[j]["__event_time"]) <= end_t:
+            j += 1
+        clusters.append(work.iloc[i:j].copy())
+        i = j
     return clusters
 
 
@@ -282,12 +286,11 @@ def _confirmed_shifts(df: pd.DataFrame) -> pd.DataFrame:
     shifts = df.loc[df["gear_shift"].fillna(False).astype(bool)].copy()
     if shifts.empty:
         return shifts
-    if "shift_time_s" in shifts.columns:
-        event_time = pd.to_numeric(shifts["shift_time_s"], errors="coerce")
-    else:
-        event_time = pd.Series(np.nan, index=shifts.index, dtype=float)
-    fallback = _numeric(shifts, "elapsed_time_s")
-    shifts["__event_time"] = event_time.where(event_time.notna(), fallback)
+
+    # Use the timestamp of the visible shift row itself. This keeps clustering,
+    # Sad-window selection, and raw-data highlighting aligned with the exact
+    # sample the user sees marked as ``gear_shift`` in the table.
+    shifts["__event_time"] = _numeric(shifts, "elapsed_time_s")
     shifts = shifts.loc[np.isfinite(shifts["__event_time"])].sort_values("__event_time").copy()
     return shifts
 
@@ -353,9 +356,10 @@ def bad_gear_windows(
 ) -> pd.DataFrame:
     """Return cadence-extreme Sad windows for distinct shift decisions.
 
-    A Sad decision is the first shift after a quiet gap longer than ``cluster_s``.
-    Rapid follow-up shifts within the cluster are treated as the same attempt to
-    find a better gear and do not create additional Sad events. The first shift
+    A Sad decision is the first shift in a fixed ``cluster_s``-second gear-search cluster.
+    Rapid follow-up shifts inside that window are treated as the same attempt to
+    find a better gear and do not create additional Sad events. The cluster is
+    anchored to the first shift and is not extended by later shifts. The first shift
     must be in the physiologically expected direction: Easier while grade is
     increasing, Harder while grade is decreasing.
 
