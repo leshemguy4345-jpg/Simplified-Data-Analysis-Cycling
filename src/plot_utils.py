@@ -174,3 +174,44 @@ def padded_axis_domain(
         pad = 1.0
 
     return (low - pad, high + pad)
+
+
+def grade_change_markers(df: pd.DataFrame, *, x_mode: str = "protocol") -> pd.DataFrame:
+    """Return one row per actual/refined grade transition in processed data.
+
+    ``x_mode='protocol'`` places transitions at normalized stage boundaries
+    (1, 2, ...). ``x_mode='elapsed'`` places them at their actual elapsed
+    times. The boundary time comes from the first sample assigned to the new
+    stage, so refined hand-entered grade changes are reflected when enabled.
+    """
+    required = {"elapsed_time_s", "stage_number", "stage_grade_percent"}
+    if not required.issubset(df.columns):
+        return pd.DataFrame(columns=["x", "boundary_time_s", "from_grade", "to_grade", "transition", "time_label"])
+
+    work = df[list(required)].copy()
+    for col in required:
+        work[col] = pd.to_numeric(work[col], errors="coerce")
+    work = work.dropna().sort_values("elapsed_time_s")
+    if work.empty:
+        return pd.DataFrame(columns=["x", "boundary_time_s", "from_grade", "to_grade", "transition", "time_label"])
+
+    stages = (
+        work.groupby("stage_number", as_index=False, sort=True)
+        .agg(boundary_time_s=("elapsed_time_s", "min"), to_grade=("stage_grade_percent", "first"))
+        .sort_values("stage_number")
+        .reset_index(drop=True)
+    )
+    stages["from_grade"] = stages["to_grade"].shift(1)
+    stages = stages.iloc[1:].copy()
+    if stages.empty:
+        return pd.DataFrame(columns=["x", "boundary_time_s", "from_grade", "to_grade", "transition", "time_label"])
+
+    if str(x_mode).lower().startswith("elapsed"):
+        stages["x"] = stages["boundary_time_s"]
+    else:
+        stages["x"] = stages["stage_number"] - 1.0
+    stages["transition"] = stages.apply(
+        lambda r: f"{float(r['from_grade']):g}% -> {float(r['to_grade']):g}%", axis=1
+    )
+    stages["time_label"] = stages["boundary_time_s"].map(lambda t: f"{float(t):.1f}s")
+    return stages[["x", "boundary_time_s", "from_grade", "to_grade", "transition", "time_label"]].reset_index(drop=True)
