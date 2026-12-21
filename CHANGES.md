@@ -1,3 +1,13 @@
+## Sad trigger cadence update
+
+- Sad gear now searches up to **7 seconds before the first shift of a 5-second shift cluster**.
+- The lookback is clipped at the current grade-stage start and never crosses a previous shift.
+- The Sad state remains the cadence-extreme contiguous **3-second window**: lowest mean cadence during increasing grade, highest mean cadence during decreasing grade.
+- Added a **1-second trigger cadence** inside each selected 3-second Sad window, using the same phase-specific extreme criterion.
+- Added trigger-window start/end and trigger cadence columns to Sad event exports.
+- Raw-data audit now includes a **Sad trigger cadence** flag; trigger samples are shown darker red than the surrounding Sad window, including in the highlighted Excel raw-data download.
+- Full regression suite: 113 tests passing.
+
 ## Fixed first-shift clustering + exact pre-shift Sad timing
 - Gear-search clusters are now **anchored to the first visible shift sample** and last a fixed 5 seconds; a follow-up shift does not extend the cluster.
 - A second shift inside that fixed 5-second cluster does **not** create or extend a Sad window.

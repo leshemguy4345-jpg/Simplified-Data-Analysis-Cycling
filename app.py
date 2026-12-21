@@ -549,9 +549,10 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     st.subheader("Cadence-selected sad gear vs 5-second happy gear")
     st.caption(
         "Happy gear = the final 5.0 s immediately before each scheduled stage boundary, representing steady state. "
-        "Sad gear = the cadence-extreme 3.0 s interval within the 5.0 s before a distinct shift decision: "
+        "Sad gear = the cadence-extreme 3.0 s interval found within up to 7.0 s before the first shift of a decision cluster: "
         "lowest cadence while grade increases, highest cadence while grade decreases. "
-        "Each gear-search cluster is anchored to its first shift and lasts 5.0 s. Any additional shift inside that fixed 5.0 s window is part of the same cluster and does not create another Sad window."
+        "Inside that 3.0 s Sad window, trigger cadence is the most extreme 1.0 s cadence. "
+        "Each gear-search cluster is anchored to its first shift and lasts 5.0 s. Follow-up shifts inside that fixed 5.0 s window are grouped. The 7 s lookback never crosses a previous shift."
     )
 
     scope_map = {
@@ -578,6 +579,13 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
     })
     sad, happy = paired_gear_windows(df, sad_window_s=3.0, happy_window_s=5.0, scope=scope)
+    trigger_vals = pd.to_numeric(sad.get("Trigger cadence (rpm)", pd.Series(dtype=float)), errors="coerce").dropna()
+    if len(trigger_vals):
+        trigger_sd = float(trigger_vals.std(ddof=1)) if len(trigger_vals) >= 2 else np.nan
+        st.caption(
+            f"Trigger cadence across {len(trigger_vals)} Sad decisions: mean {float(trigger_vals.mean()):.1f} rpm"
+            + (f", SD {trigger_sd:.1f} rpm." if np.isfinite(trigger_sd) else ".")
+        )
 
     d1, d2, d3 = st.columns(3)
     if not summary.empty:
@@ -620,7 +628,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     c1, c2 = st.columns(2)
     with c1:
         with st.expander(f"Sad gear shift windows ({len(sad)})", expanded=False):
-            st.caption("Each row is the selected 3 s cadence-extreme interval within the 5 s before one distinct shift decision. Increasing grade uses the lowest-cadence 3 s before an Easier shift; decreasing grade uses the highest-cadence 3 s before a Harder shift. Follow-up shifts within 5 s are grouped and do not create another Sad event.")
+            st.caption("Each row is the selected cadence-extreme 3 s interval found within up to 7 s before the first shift of a cluster. Increasing grade uses the lowest 3 s mean cadence; decreasing grade uses the highest. Trigger cadence is the most extreme 1 s interval inside that selected 3 s window. Follow-up shifts within 5 s are grouped, and the lookback does not cross a previous shift.")
             st.dataframe(sad, hide_index=True, width="stretch")
             if not sad.empty:
                 st.download_button(
@@ -647,9 +655,9 @@ def raw_export(df: pd.DataFrame) -> pd.DataFrame:
     cols = [c for c in DISPLAY_COLUMNS if c in df.columns]
     out = df[cols].copy()
     membership = gear_window_membership(df, sad_window_s=3.0, happy_window_s=5.0)
-    for column in ["Sad gear window", "Happy gear window", "Gear window classification"]:
+    for column in ["Sad gear window", "Sad trigger cadence", "Happy gear window", "Gear window classification"]:
         out[column] = membership[column].reindex(out.index).values
-    audit_cols = ["Sad gear window", "Happy gear window", "Gear window classification"]
+    audit_cols = ["Sad gear window", "Sad trigger cadence", "Happy gear window", "Gear window classification"]
     front = [c for c in ["elapsed_time_s", "stage_number", "stage_grade_percent", "grade_phase"] if c in out.columns]
     rest = [c for c in out.columns if c not in front + audit_cols]
     return out[front + audit_cols + rest]
@@ -658,8 +666,11 @@ def raw_export(df: pd.DataFrame) -> pd.DataFrame:
 def _raw_export_style(frame: pd.DataFrame):
     def highlight(row: pd.Series) -> list[str]:
         sad = bool(row.get("Sad gear window", False))
+        trigger = bool(row.get("Sad trigger cadence", False))
         happy = bool(row.get("Happy gear window", False))
-        if sad:
+        if trigger:
+            style = "background-color: #ea9999"
+        elif sad:
             style = "background-color: #f4cccc"
         elif happy:
             style = "background-color: #d9ead3"
@@ -927,7 +938,7 @@ def single_mode() -> None:
         folded_section(df)
     with tabs[3]:
         export = raw_export(df)
-        st.caption("Happy gear samples are highlighted green and Sad gear samples red. If a sample belongs to both windows, red row highlighting takes precedence and both audit flags remain TRUE.")
+        st.caption("Happy gear samples are highlighted green, Sad gear samples light red, and the 1-second trigger cadence inside each Sad window darker red. If a sample belongs to both Happy and Sad windows, Sad highlighting takes precedence and all audit flags remain visible.")
         st.dataframe(_raw_export_style(export), hide_index=True, width="stretch")
         c1, c2 = st.columns(2)
         c1.download_button(
@@ -1302,7 +1313,7 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = the cadence-extreme 3 s interval within the 5 s before each distinct shift decision: lowest cadence before an Easier shift during increasing grade, highest cadence before a Harder shift during decreasing grade. Follow-up shifts within 5 s are grouped.")
+        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = the cadence-extreme 3 s interval found within up to 7 s before the first shift of a 5 s cluster: lowest cadence before an Easier shift during increasing grade, highest cadence before a Harder shift during decreasing grade. Trigger cadence is the most extreme 1 s interval inside the selected Sad window. The lookback does not cross a previous shift.")
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),
@@ -1357,7 +1368,7 @@ def compare_mode() -> None:
 
 
 st.title("Cycling FIT Lab Simple")
-st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, cadence-selected Sad gear windows, and 5-second Happy gear windows.")
+st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, cadence-selected Sad gear windows with 1-second trigger cadence, and 5-second Happy gear windows.")
 st.info("FIT files can contain GPS/location and timestamps. This simplified app displays and exports only the selected cycling-analysis fields, not GPS coordinates.")
 mode = st.radio("Analysis mode", ["Single FIT file", "Compare 2-3 FIT files"], horizontal=True)
 if mode == "Single FIT file":
