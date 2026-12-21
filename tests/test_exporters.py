@@ -243,3 +243,84 @@ def test_grade_axis_chart_explicitly_includes_hidden_helper_labels():
     xml = _chart_xml(payload)[0]
     # XlsxWriter omits plotVisOnly when hidden source cells should still plot.
     assert 'plotVisOnly' not in xml
+
+
+def test_comparison_crank_workbook_has_comparison_and_one_sheet_per_crank():
+    from src.exporters import comparison_crank_excel_bytes
+
+    def make_condition(name, cadence_offset):
+        base = comparison_graph_export_frame(
+            {name: sample_df()},
+            {
+                "Matched gear ratio": "torque",
+                "Cadence (rpm)": "cadence",
+                "Power (W)": "power",
+            },
+            alignment="Elapsed time",
+        )
+        base["Cadence (rpm)"] = pd.to_numeric(base["Cadence (rpm)"], errors="coerce") + cadence_offset
+        return base
+
+    data = pd.concat([
+        make_condition("Crank A", 0),
+        make_condition("Crank B", 2),
+        make_condition("Crank C", 4),
+    ], ignore_index=True)
+    payload = comparison_crank_excel_bytes(
+        data,
+        ["Matched gear ratio", "Cadence (rpm)", "Power (W)"],
+        title="Three crank export",
+        x_column="Grade (%)",
+        condition_column="Condition",
+        graph_pairs=[
+            ("Matched gear ratio", "Cadence (rpm)"),
+            ("Matched gear ratio", "Power (W)"),
+        ],
+        condition_cranks={"Crank A": 135.0, "Crank B": 155.0, "Crank C": 175.0},
+    )
+    with ZipFile(BytesIO(payload)) as zf:
+        workbook_xml = zf.read("xl/workbook.xml").decode("utf-8")
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+        chart_names = sorted(name for name in zf.namelist() if name.startswith("xl/charts/chart") and name.endswith(".xml"))
+    assert 'name="3 Cranks"' in workbook_xml
+    assert 'name="135"' in workbook_xml
+    assert 'name="155"' in workbook_xml
+    assert 'name="175"' in workbook_xml
+    assert 'name="Graph Data"' in workbook_xml and 'state="hidden"' in workbook_xml
+    # Comparison sheet: 3 unique-variable charts. Each crank sheet: 2 requested dual-axis charts.
+    assert len(chart_names) == 3 + (3 * 2)
+    assert "Grade (%)" in shared
+    assert "0%" in shared
+    assert "1%" in shared
+
+
+def test_each_crank_sheet_uses_requested_dual_axis_pairs():
+    from src.exporters import comparison_crank_excel_bytes
+
+    data = pd.concat([
+        comparison_graph_export_frame(
+            {"A": sample_df()},
+            {"Matched gear ratio": "torque", "Cadence (rpm)": "cadence"},
+            alignment="Elapsed time",
+        ),
+        comparison_graph_export_frame(
+            {"B": sample_df()},
+            {"Matched gear ratio": "torque", "Cadence (rpm)": "cadence"},
+            alignment="Elapsed time",
+        ),
+    ], ignore_index=True)
+    payload = comparison_crank_excel_bytes(
+        data,
+        ["Matched gear ratio", "Cadence (rpm)"],
+        title="Two cranks",
+        x_column="Grade (%)",
+        graph_pairs=[("Matched gear ratio", "Cadence (rpm)")],
+        condition_cranks={"A": 135.0, "B": 175.0},
+    )
+    charts = _chart_xml(payload)
+    # First chart is the comparison Matched gear ratio, second is comparison Cadence.
+    # Remaining two are the per-crank dual-axis charts.
+    assert len(charts) == 4
+    assert all(xml.count("<c:ser>") == 2 for xml in charts[2:])
+    assert all(xml.count("<c:valAx>") >= 2 for xml in charts[2:])
+    assert all("dash" in xml.lower() for xml in charts[2:])
