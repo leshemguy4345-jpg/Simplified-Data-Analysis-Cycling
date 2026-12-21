@@ -110,6 +110,38 @@ def _website_axis_domain(values: pd.Series) -> tuple[float, float] | None:
     return padded_axis_domain(pd.to_numeric(values, errors="coerce"))
 
 
+def _axis_decimal_places(label: str) -> int:
+    """Preferred downloaded-chart axis precision for a variable label."""
+    text = str(label).lower()
+    one_decimal_terms = (
+        "gear ratio",
+        "torque",
+        "angular velocity",
+        "pedal path velocity",
+        "cyclic velocity",
+    )
+    return 1 if any(term in text for term in one_decimal_terms) else 0
+
+
+def _rounded_axis_domain(values: pd.Series, label: str) -> tuple[float, float] | None:
+    """Round the website-style padded domain to clean export limits.
+
+    Larger-scale variables use whole-number bounds. Smaller-scale variables
+    such as gear ratio, torque, and angular velocity use one decimal place.
+    """
+    domain = _website_axis_domain(values)
+    if domain is None:
+        return None
+    decimals = _axis_decimal_places(label)
+    lo = round(float(domain[0]), decimals)
+    hi = round(float(domain[1]), decimals)
+    if lo >= hi:
+        step = 1.0 if decimals == 0 else 0.1
+        lo -= step
+        hi += step
+    return float(lo), float(hi)
+
+
 def _grade_axis_labels(data: pd.DataFrame) -> list[str]:
     """Sparse grade labels at the midpoint of each contiguous stage segment."""
     if data.empty or "Stage" not in data.columns or "Grade (%)" not in data.columns:
@@ -152,12 +184,14 @@ def _series_rows(data: pd.DataFrame, condition_column: str | None):
 
 
 def _set_website_axis(chart, *, axis: str, label: str, domain: tuple[float, float] | None):
+    decimals = _axis_decimal_places(label)
     cfg = {
         "name": label,
         "major_gridlines": {"visible": axis == "y"},
         "line": {"color": "#888888", "width": 1},
         "num_font": {"color": "#333333"},
         "name_font": {"color": "#333333", "bold": True},
+        "num_format": "0.0" if decimals == 1 else "0",
     }
     if domain is not None:
         cfg["min"] = float(domain[0])
@@ -308,8 +342,8 @@ def graph_excel_bytes(
                     "line": {"color": color, "width": 2.0, "dash_type": "dash"},
                 })
 
-        left_domain = _website_axis_domain(export_data[left_var])
-        right_domain = _website_axis_domain(export_data[right_var]) if right_var else None
+        left_domain = _rounded_axis_domain(export_data[left_var], left_var)
+        right_domain = _rounded_axis_domain(export_data[right_var], right_var) if right_var else None
         _set_website_axis(chart, axis="y", label=left_var, domain=left_domain)
         if right_var:
             _set_website_axis(chart, axis="y2", label=right_var, domain=right_domain)
@@ -433,6 +467,15 @@ def comparison_crank_excel_bytes(
         for i, condition in enumerate(conditions)
     }
 
+    # Shared rounded Y-axis domains are calculated once from the full
+    # comparison dataset, then reused on every individual crank sheet.
+    # This makes visual differences between crank lengths directly comparable.
+    shared_domains = {
+        variable: _rounded_axis_domain(export_data[variable], variable)
+        for variable in comparison_variables
+        if variable in export_data.columns
+    }
+
     used_sheet_names: set[str] = set()
     comparison_name = _safe_excel_sheet_name(f"{len(conditions)} Cranks", used_sheet_names)
     comparison_ws = workbook.add_worksheet(comparison_name)
@@ -527,7 +570,7 @@ def comparison_crank_excel_bytes(
                 "values": [data_ws.name, first, var_idx, last, var_idx],
                 "line": {"color": color_by_condition[str(condition)], "width": 2.0},
             })
-        _set_website_axis(chart, axis="y", label=variable, domain=_website_axis_domain(export_data[variable]))
+        _set_website_axis(chart, axis="y", label=variable, domain=shared_domains.get(variable))
         style_chart(chart, variable)
         row = 7 + (chart_idx // 2) * 23
         col = 0 if chart_idx % 2 == 0 else 13
@@ -570,9 +613,9 @@ def comparison_crank_excel_bytes(
                     "y2_axis": True,
                     "line": {"color": "#E45756", "width": 2.0, "dash_type": "dash"},
                 })
-            _set_website_axis(chart, axis="y", label=left_var, domain=_website_axis_domain(subset[left_var]))
+            _set_website_axis(chart, axis="y", label=left_var, domain=shared_domains.get(left_var))
             if right_var:
-                _set_website_axis(chart, axis="y2", label=right_var, domain=_website_axis_domain(subset[right_var]))
+                _set_website_axis(chart, axis="y2", label=right_var, domain=shared_domains.get(right_var))
             chart_title = left_var if not right_var else f"{left_var} + {right_var}"
             style_chart(chart, chart_title)
             ws.insert_chart(5 + chart_idx * 23, 1, chart)
