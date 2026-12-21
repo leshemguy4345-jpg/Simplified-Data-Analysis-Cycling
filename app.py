@@ -541,11 +541,11 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         st.download_button("Download folded comparison table CSV", diff.to_csv(index=False).encode(), "folded_comparison_table.csv", "text/csv", key=f"{key_prefix}_fold_table_dl")
 
 def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
-    st.subheader("5-second sad gear vs happy gear")
+    st.subheader("3-second sad gear vs 5-second happy gear")
     st.caption(
-        "Happy gear = the final 5.0 s immediately before a specific grade change, representing steady state before that transition. "
-        "Sad gear = the 5.0 s immediately before the first expected-direction shift after that same grade change: Easier after an increasing-grade step and Harder after a decreasing-grade step. "
-        "Only matched grade transitions are used in the summary, so Sad and Happy means are directly comparable. Later shifts in the same stage are not additional Sad events."
+        "Happy gear = the final 5.0 s immediately before each scheduled stage boundary, representing steady state. "
+        "Sad gear = the 3.0 s immediately before every qualifying shift: Easier during increasing grade and Harder during decreasing grade. "
+        "Every qualifying shift can create its own Sad window, even when another shift happened only a few seconds earlier."
     )
 
     scope_map = {
@@ -563,7 +563,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     scope = scope_map[selected_label]
     slug = {"Increasing": "increasing", "Decreasing": "decreasing", "Whole trial": "whole"}[scope]
 
-    summary = bad_happy_summary(df, window_s=5.0, scope=scope, cluster_s=10.0)
+    summary = bad_happy_summary(df, sad_window_s=3.0, happy_window_s=5.0, scope=scope)
     st.dataframe(summary, hide_index=True, width="stretch", column_config={
         "Sad gear mean": st.column_config.NumberColumn(format="%.3f"),
         "Sad gear SD": st.column_config.NumberColumn(format="%.3f"),
@@ -571,7 +571,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         "Happy gear SD": st.column_config.NumberColumn(format="%.3f"),
         "Sad - happy": st.column_config.NumberColumn(format="%.3f"),
     })
-    sad, happy = paired_gear_windows(df, window_s=5.0, scope=scope, cluster_s=10.0)
+    sad, happy = paired_gear_windows(df, sad_window_s=3.0, happy_window_s=5.0, scope=scope)
 
     d1, d2, d3 = st.columns(3)
     if not summary.empty:
@@ -599,8 +599,8 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         ("Decreasing", "Decreasing", "Dec"),
         ("Whole trial", "Whole trial", "Whole"),
     ]:
-        all_phase_tables[f"{short} Summary"] = bad_happy_summary(df, window_s=5.0, scope=phase_scope, cluster_s=10.0)
-        phase_sad, phase_happy = paired_gear_windows(df, window_s=5.0, scope=phase_scope, cluster_s=10.0)
+        all_phase_tables[f"{short} Summary"] = bad_happy_summary(df, sad_window_s=3.0, happy_window_s=5.0, scope=phase_scope)
+        phase_sad, phase_happy = paired_gear_windows(df, sad_window_s=3.0, happy_window_s=5.0, scope=phase_scope)
         all_phase_tables[f"{short} Sad events"] = phase_sad
         all_phase_tables[f"{short} Happy events"] = phase_happy
     d3.download_button(
@@ -613,14 +613,14 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
 
     c1, c2 = st.columns(2)
     with c1:
-        with st.expander(f"Sad gear decisions ({len(sad)})", expanded=False):
-            st.caption("Each row is one distinct shift decision. Increasing grade expects Easier shifts and decreasing grade expects Harder shifts. Extra shifts within 10 s of a decision are grouped, while a later shift after that 10 s window starts a new Sad event even in the same stage.")
+        with st.expander(f"Sad gear shift windows ({len(sad)})", expanded=False):
+            st.caption("Each row is the 3 s immediately before one qualifying shift. Increasing grade uses Easier shifts and decreasing grade uses Harder shifts. Nearby shifts are not suppressed; each qualifying shift can have its own Sad window.")
             st.dataframe(sad, hide_index=True, width="stretch")
             if not sad.empty:
                 st.download_button(
                     "Download sad gear decision windows CSV",
                     sad.to_csv(index=False).encode(),
-                    f"sad_gear_5s_windows_{slug}.csv",
+                    f"sad_gear_3s_windows_{slug}.csv",
                     "text/csv",
                     key=f"{key_prefix}_sad_{slug}_dl",
                 )
@@ -640,7 +640,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
 def raw_export(df: pd.DataFrame) -> pd.DataFrame:
     cols = [c for c in DISPLAY_COLUMNS if c in df.columns]
     out = df[cols].copy()
-    membership = gear_window_membership(df, window_s=5.0)
+    membership = gear_window_membership(df, sad_window_s=3.0, happy_window_s=5.0)
     for column in ["Sad gear window", "Happy gear window", "Gear window classification"]:
         out[column] = membership[column].reindex(out.index).values
     audit_cols = ["Sad gear window", "Happy gear window", "Gear window classification"]
@@ -1296,7 +1296,7 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = final 5 s before each new expected-direction shift decision (Easier while grade increases, Harder while grade decreases). Shifts within 10 s of the first shift are grouped, but later decisions in the same stage remain separate Sad events.")
+        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = final 3 s before every qualifying shift (Easier while grade increases, Harder while grade decreases). Each qualifying shift can contribute its own Sad window.")
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),
@@ -1305,12 +1305,12 @@ def compare_mode() -> None:
         scope_tabs = st.tabs([label for label, _scope, _slug in scopes])
         for scope_tab, (label, scope, slug) in zip(scope_tabs, scopes):
             with scope_tab:
-                bh = compare_bad_happy(analyses, window_s=5.0, scope=scope, cluster_s=10.0)
+                bh = compare_bad_happy(analyses, sad_window_s=3.0, happy_window_s=5.0, scope=scope)
                 st.dataframe(bh, hide_index=True, width="stretch")
                 sad_parts = []
                 happy_parts = []
                 for condition, condition_df in analyses.items():
-                    sad_part, happy_part = paired_gear_windows(condition_df, window_s=5.0, scope=scope, cluster_s=10.0)
+                    sad_part, happy_part = paired_gear_windows(condition_df, sad_window_s=3.0, happy_window_s=5.0, scope=scope)
                     if not sad_part.empty:
                         sad_part.insert(0, "Condition", condition)
                         sad_parts.append(sad_part)
@@ -1351,7 +1351,7 @@ def compare_mode() -> None:
 
 
 st.title("Cycling FIT Lab Simple")
-st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, and 5-second sad-gear vs happy-gear windows.")
+st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, and 3-second sad-gear vs 5-second happy-gear windows.")
 st.info("FIT files can contain GPS/location and timestamps. This simplified app displays and exports only the selected cycling-analysis fields, not GPS coordinates.")
 mode = st.radio("Analysis mode", ["Single FIT file", "Compare 2-3 FIT files"], horizontal=True)
 if mode == "Single FIT file":

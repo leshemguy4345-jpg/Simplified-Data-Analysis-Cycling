@@ -1,3 +1,11 @@
+## 3-second Sad windows for every qualifying shift
+- Changed Sad gear from 5 seconds to the final **3 seconds** before each qualifying shift.
+- Happy gear remains the final **5 seconds** before each scheduled 60-second stage boundary.
+- Removed 10-second Sad shift clustering from the analysis. Every qualifying Easier shift during increasing grade and every qualifying Harder shift during decreasing grade can create its own Sad window, even when shifts occur only a few seconds apart.
+- Raw-data red highlighting now marks each separate 3-second Sad window.
+- Updated single-file and multi-file summaries, downloads, captions, and filenames to reflect 3 s Sad / 5 s Happy definitions.
+- Full regression suite: 104 tests passing.
+
 ## Grade-axis, folded, Sad/Happy, and highlighted raw-data downloads
 - Added an Excel chart X-axis selector with **Grade (%)** as the default so downloaded charts can show the protocol grade sequence directly.
 - Forced Excel grade-axis labels to use every category position, preserving visible 0 -> 6 -> 0 stage labels.
