@@ -19,6 +19,8 @@ CORE_VARIABLES: dict[str, tuple[str, str]] = {
 }
 
 PHASE_SCOPES = ("Increasing", "Decreasing", "Whole trial")
+DEFAULT_SAD_WINDOW_S = 3.0
+DEFAULT_HAPPY_WINDOW_S = 5.0
 
 
 def _numeric(df: pd.DataFrame, column: str) -> pd.Series:
@@ -250,19 +252,20 @@ def shift_decision_clusters(df: pd.DataFrame, cluster_s: float = 10.0) -> pd.Dat
 
 def bad_gear_windows(
     df: pd.DataFrame,
-    window_s: float = 5.0,
+    window_s: float = DEFAULT_SAD_WINDOW_S,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 10.0,
+    cluster_s: float = 0.0,
 ) -> pd.DataFrame:
-    """Return one Sad window for each distinct shift decision.
+    """Return one Sad window for every qualifying shift.
 
-    Within each scheduled grade stage, only shifts in the physiologically expected
-    direction are eligible: Easier while grade is increasing, Harder while grade
-    is decreasing. The first eligible shift starts a decision cluster. Additional
-    shifts within ``cluster_s`` seconds of that first shift are grouped into the
-    same decision. A later eligible shift after that cluster becomes another Sad
-    event, even when it occurs in the same 60 s stage.
+    Sad gear is the ``window_s`` seconds immediately before each shift in the
+    physiologically expected direction: Easier while grade is increasing and
+    Harder while grade is decreasing. Every qualifying shift is its own Sad
+    event, even when another shift happened only a few seconds earlier.
+
+    ``cluster_s`` is retained only for backward API compatibility and is no
+    longer used to suppress nearby shifts.
     """
     variables = CORE_VARIABLES if variables is None else variables
     transitions = _filter_scope(_nominal_transitions(df), scope)
@@ -285,12 +288,11 @@ def bad_gear_windows(
             continue
         expected_shifts = stage_shifts.loc[
             stage_shifts["gear_shift_direction"].astype("string").eq(expected)
-        ].copy()
+        ].sort_values("__event_time").copy()
         if expected_shifts.empty:
             continue
 
-        clusters = _clusters_from_expected_shifts(stage_shifts, expected_shifts, cluster_s)
-        for decision_number, (event, grouped) in enumerate(clusters, start=1):
+        for decision_number, (_, event) in enumerate(expected_shifts.iterrows(), start=1):
             event_time = float(event["__event_time"])
             means, n_samples = _window_means(df, event_time, window_s, variables)
             row: dict[str, object] = {
@@ -301,10 +303,6 @@ def bad_gear_windows(
                 "Window end (s)": event_time,
                 "Samples": n_samples,
                 "Decision in stage": int(decision_number),
-                "Decision cluster (s)": float(cluster_s),
-                "Shifts in decision cluster": int(len(grouped)),
-                "Additional shifts grouped": int(max(0, len(grouped) - 1)),
-                "Last shift in cluster (s)": float(grouped["__event_time"].max()) if len(grouped) else event_time,
                 "Expected shift direction": expected,
                 "Shift direction": event.get("gear_shift_direction", pd.NA),
                 "Gear from": event.get("gear_from", pd.NA),
@@ -321,7 +319,6 @@ def bad_gear_windows(
             rows.append(row)
     return pd.DataFrame(rows)
 
-
 def grade_change_times(df: pd.DataFrame) -> pd.DataFrame:
     """Return scheduled protocol grade changes from the nominal fixed clock."""
     transitions = _nominal_transitions(df)
@@ -334,7 +331,7 @@ def grade_change_times(df: pd.DataFrame) -> pd.DataFrame:
 
 def happy_gear_windows(
     df: pd.DataFrame,
-    window_s: float = 5.0,
+    window_s: float = DEFAULT_HAPPY_WINDOW_S,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
 ) -> pd.DataFrame:
@@ -370,36 +367,59 @@ def happy_gear_windows(
     return pd.DataFrame(rows)
 
 
+def _resolved_window_lengths(
+    window_s: float | None,
+    sad_window_s: float,
+    happy_window_s: float,
+) -> tuple[float, float]:
+    """Resolve separate Sad/Happy lengths while preserving the old shared-window API."""
+    if window_s is not None:
+        return float(window_s), float(window_s)
+    return float(sad_window_s), float(happy_window_s)
+
+
 def paired_gear_windows(
     df: pd.DataFrame,
-    window_s: float = 5.0,
+    window_s: float | None = None,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 10.0,
+    cluster_s: float = 0.0,
+    sad_window_s: float = DEFAULT_SAD_WINDOW_S,
+    happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Backward-compatible API returning all Sad decisions and all Happy stages.
+    """Return all Sad shift windows and scheduled Happy steady-state windows.
 
-    Counts are intentionally allowed to differ because a stage may contain zero,
-    one, or multiple genuine Sad decisions, while Happy contributes one steady
-    state window per scheduled grade transition.
+    Sad and Happy intentionally use different default lengths: 3 s before each
+    qualifying shift for Sad, and 5 s before each scheduled stage boundary for
+    Happy. ``window_s`` is retained as a backward-compatible override that sets
+    both lengths to the same value.
     """
     variables = CORE_VARIABLES if variables is None else variables
-    sad = bad_gear_windows(df, window_s=window_s, variables=variables, scope=scope, cluster_s=cluster_s)
-    happy = happy_gear_windows(df, window_s=window_s, variables=variables, scope=scope)
+    sad_len, happy_len = _resolved_window_lengths(window_s, sad_window_s, happy_window_s)
+    sad = bad_gear_windows(df, window_s=sad_len, variables=variables, scope=scope, cluster_s=cluster_s)
+    happy = happy_gear_windows(df, window_s=happy_len, variables=variables, scope=scope)
     return sad.reset_index(drop=True), happy.reset_index(drop=True)
 
 
 def bad_happy_summary(
     df: pd.DataFrame,
-    window_s: float = 5.0,
+    window_s: float | None = None,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 10.0,
+    cluster_s: float = 0.0,
+    sad_window_s: float = DEFAULT_SAD_WINDOW_S,
+    happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> pd.DataFrame:
-    """Summary across all Sad decisions and scheduled Happy steady-state windows."""
+    """Summary across all 3 s Sad windows and 5 s Happy windows by default."""
     variables = CORE_VARIABLES if variables is None else variables
     sad, happy = paired_gear_windows(
-        df, window_s=window_s, variables=variables, scope=scope, cluster_s=cluster_s
+        df,
+        window_s=window_s,
+        variables=variables,
+        scope=scope,
+        cluster_s=cluster_s,
+        sad_window_s=sad_window_s,
+        happy_window_s=happy_window_s,
     )
     rows: list[dict[str, object]] = []
     for label, (_column, units) in variables.items():
@@ -423,11 +443,13 @@ def bad_happy_summary(
 
 def gear_window_membership(
     df: pd.DataFrame,
-    window_s: float = 5.0,
-    cluster_s: float = 10.0,
+    window_s: float | None = None,
+    cluster_s: float = 0.0,
     scope: str | None = None,
+    sad_window_s: float = DEFAULT_SAD_WINDOW_S,
+    happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> pd.DataFrame:
-    """Return sample-level membership for the exact Sad and Happy analysis windows."""
+    """Return sample membership for the exact Sad and Happy analysis windows."""
     out = pd.DataFrame(index=df.index)
     out["Sad gear window"] = False
     out["Happy gear window"] = False
@@ -438,7 +460,13 @@ def gear_window_membership(
 
     elapsed = _numeric(df, "elapsed_time_s")
     sad_events, happy_events = paired_gear_windows(
-        df, window_s=window_s, variables={}, scope=scope, cluster_s=cluster_s
+        df,
+        window_s=window_s,
+        variables={},
+        scope=scope,
+        cluster_s=cluster_s,
+        sad_window_s=sad_window_s,
+        happy_window_s=happy_window_s,
     )
 
     for events, column in ((sad_events, "Sad gear window"), (happy_events, "Happy gear window")):
@@ -461,20 +489,29 @@ def gear_window_membership(
     )
     return out
 
-
 def compare_bad_happy(
     analyses: Mapping[str, pd.DataFrame],
-    window_s: float = 5.0,
+    window_s: float | None = None,
     variables: Mapping[str, tuple[str, str]] | None = None,
     scope: str | None = None,
-    cluster_s: float = 10.0,
+    cluster_s: float = 0.0,
+    sad_window_s: float = DEFAULT_SAD_WINDOW_S,
+    happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> pd.DataFrame:
     """Long Sad/Happy summary table for multiple uploaded conditions."""
     frames: list[pd.DataFrame] = []
     for condition, df in analyses.items():
-        s = bad_happy_summary(df, window_s=window_s, variables=variables, scope=scope, cluster_s=cluster_s)
-        if s.empty:
+        summary = bad_happy_summary(
+            df,
+            window_s=window_s,
+            variables=variables,
+            scope=scope,
+            cluster_s=cluster_s,
+            sad_window_s=sad_window_s,
+            happy_window_s=happy_window_s,
+        )
+        if summary.empty:
             continue
-        s.insert(0, "Condition", condition)
-        frames.append(s)
+        summary.insert(0, "Condition", condition)
+        frames.append(summary)
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
