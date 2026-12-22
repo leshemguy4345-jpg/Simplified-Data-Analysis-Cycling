@@ -539,3 +539,52 @@ def test_individual_crank_sheets_include_highlighted_raw_audit_table_to_right():
     assert "D9EAD3" in styles  # Happy
     assert "F4CCCC" in styles  # Sad
     assert "EA9999" in styles  # Trigger
+
+
+def test_grade_change_rules_show_actual_time_labels_below_lines():
+    df = sample_df().copy()
+    df["crank_length_mm"] = 135.0
+    data = single_graph_export_frame(
+        df,
+        {"Cadence (rpm)": "cadence", "Power (W)": "power"},
+    )
+    payload = graph_excel_bytes(
+        data,
+        ["Cadence (rpm)", "Power (W)"],
+        title="Time label test",
+        x_column="Grade (%)",
+        source_data=df,
+    )
+    xml = _chart_xml(payload)[0]
+    # The first sample of stage 2 is at 3.0 s in sample_df().
+    assert "3.0 s" in xml
+    assert '<c:dLblPos val="b"/>' in xml
+    assert '<c:errBarType val="plus"/>' in xml
+    assert "Cadence (rpm) + Power (W) 135 mm" in xml
+
+
+def test_combined_crank_chart_title_and_grade_labels_include_all_cranks():
+    from src.exporters import comparison_crank_excel_bytes
+
+    a = sample_df().copy()
+    b = sample_df().copy()
+    b["elapsed_time_s"] = [0.0, 1.0, 2.0, 4.0, 5.0]
+    data = pd.concat([
+        comparison_graph_export_frame(
+            {"A": a}, {"Cadence (rpm)": "cadence"}, alignment="Elapsed time"
+        ),
+        comparison_graph_export_frame(
+            {"B": b}, {"Cadence (rpm)": "cadence"}, alignment="Elapsed time"
+        ),
+    ], ignore_index=True)
+    payload = comparison_crank_excel_bytes(
+        data,
+        ["Cadence (rpm)"],
+        title="Combined time labels",
+        x_column="Grade (%)",
+        condition_cranks={"A": 135.0, "B": 175.0},
+    )
+    combined = _chart_xml(payload)[0]
+    assert "Cadence (rpm) 135 / 175 mm" in combined
+    assert "135 mm: 3.0 s" in combined
+    assert "175 mm: 4.0 s" in combined
