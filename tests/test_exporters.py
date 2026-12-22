@@ -588,3 +588,74 @@ def test_combined_crank_chart_title_and_grade_labels_include_all_cranks():
     assert "Cadence (rpm) 135 / 175 mm" in combined
     assert "135 mm: 3.0 s" in combined
     assert "175 mm: 4.0 s" in combined
+
+
+def test_multi_sad_happy_summary_orders_variables_then_crank_length():
+    from src.exporters import _ordered_multi_sad_happy_summary
+
+    rows = []
+    variables = [
+        "Tangential pedal force", "Cadence", "Power", "Crank angular velocity",
+        "Crank torque", "Speed",
+    ]
+    for condition in ["175 test", "135 test", "155 test"]:
+        for variable in variables:
+            rows.append({
+                "Condition": condition,
+                "Variable": variable,
+                "Units": "u",
+                "Sad gear windows": 2,
+                "Sad gear mean": 1.0,
+                "Sad gear SD": 0.1,
+                "Happy gear windows": 3,
+                "Happy gear mean": 2.0,
+                "Happy gear SD": 0.2,
+                "Sad - happy": -1.0,
+            })
+    frame = pd.DataFrame(rows)
+    out = _ordered_multi_sad_happy_summary(
+        frame,
+        {"135 test": 135.0, "155 test": 155.0, "175 test": 175.0},
+    )
+    assert out["Variable"].tolist() == (
+        ["Power"] * 3
+        + ["Cadence"] * 3
+        + ["Crank torque"] * 3
+        + ["Crank angular velocity"] * 3
+        + ["Tangential pedal force"] * 3
+    )
+    assert out["Crank length (mm)"].tolist() == [135.0, 155.0, 175.0] * 5
+    assert "Speed" not in set(out["Variable"])
+
+
+def test_multi_sad_happy_workbook_has_three_phase_sheets_plus_notes():
+    from src.exporters import multi_sad_happy_comparison_excel_bytes
+
+    base = pd.DataFrame({
+        "Condition": ["135", "155", "175"] * 5,
+        "Variable": sum(([name] * 3 for name in [
+            "Power", "Cadence", "Crank torque", "Crank angular velocity", "Tangential pedal force"
+        ]), []),
+        "Units": ["u"] * 15,
+        "Sad gear windows": [2] * 15,
+        "Sad gear mean": list(range(15)),
+        "Sad gear SD": [0.1] * 15,
+        "Happy gear windows": [3] * 15,
+        "Happy gear mean": list(range(15, 30)),
+        "Happy gear SD": [0.2] * 15,
+        "Sad - happy": [-1.0] * 15,
+    })
+    payload = multi_sad_happy_comparison_excel_bytes(
+        {
+            "Increasing grade": base,
+            "Decreasing grade": base,
+            "Whole trial": base,
+        },
+        condition_cranks={"135": 135.0, "155": 155.0, "175": 175.0},
+    )
+    with ZipFile(BytesIO(payload)) as zf:
+        workbook_xml = zf.read("xl/workbook.xml").decode("utf-8")
+    assert "Increasing grade" in workbook_xml
+    assert "Decreasing grade" in workbook_xml
+    assert "Whole trial" in workbook_xml
+    assert "Analysis Notes" in workbook_xml
