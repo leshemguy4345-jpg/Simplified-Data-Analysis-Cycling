@@ -228,3 +228,6 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Multi-crank comparison chart legends now use crank length only.
 - Individual crank chart titles now include crank length.
 - Each individual crank worksheet now includes, to the right of the charts, a highlighted raw-data audit table with time, grade, cadence, crank torque, matched gear ratio, and Sad/trigger/Happy flags.
+
+- Excel chart titles now place crank length at the end of each individual-crank chart title.
+- Fixed dual-axis Excel legends so the right-axis variable remains visible and the Grade change helper stays hidden.
