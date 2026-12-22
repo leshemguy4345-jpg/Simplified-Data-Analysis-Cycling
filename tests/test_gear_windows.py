@@ -211,7 +211,7 @@ def _sixty_second_stage_df():
     return df
 
 
-def test_shifts_within_five_seconds_are_one_sad_cluster_but_later_shift_is_new_decision():
+def test_shifts_less_than_seven_seconds_are_one_sad_cluster_but_later_shift_is_new_decision():
     df = _sixty_second_stage_df()
     for idx in [74, 78, 89]:
         df.loc[idx, "gear_shift"] = True
@@ -223,8 +223,11 @@ def test_shifts_within_five_seconds_are_one_sad_cluster_but_later_shift_is_new_d
     stage2 = out.loc[out["Stage"].eq(2)].reset_index(drop=True)
     # 78 s is only 4 s after 74 s, so it is grouped with the first shift.
     assert stage2["Event time (s)"].tolist() == [74.0, 89.0]
-    assert stage2["Window start (s)"].tolist() == [71.0, 86.0]
+    # Clustered decision: search prior 3 s and select one cadence second.
+    assert stage2["Window start (s)"].tolist() == [73.0, 86.0]
     assert stage2["Window end (s)"].tolist() == [74.0, 89.0]
+    assert stage2["Sad window duration (s)"].tolist() == [1.0, 3.0]
+    assert stage2["Sad window type"].tolist() == ["Shift cluster", "Isolated shift"]
     assert stage2["Shifts in cluster"].tolist() == [2, 1]
     assert stage2["Additional shifts grouped"].tolist() == [1, 0]
 
@@ -297,7 +300,7 @@ def test_decreasing_sad_selects_highest_three_second_cadence_window_within_prior
 
 def test_cluster_is_anchored_to_first_shift_not_extended_by_followups():
     df = _sixty_second_stage_df()
-    # 78 s is inside the 5 s cluster started at 74 s. 82 s is 8 s after the
+    # 78 s is inside the <7 s cluster started at 74 s. 82 s is 8 s after the
     # first shift, so it starts a new decision even though it is only 4 s after 78 s.
     for idx in [74, 78, 82]:
         df.loc[idx, "gear_shift"] = True
@@ -311,7 +314,7 @@ def test_cluster_is_anchored_to_first_shift_not_extended_by_followups():
     assert stage2["Shifts in cluster"].tolist() == [2, 1]
 
 
-def test_sad_window_uses_displayed_shift_sample_and_can_be_earlier_within_prior_five_seconds():
+def test_sad_window_uses_displayed_shift_sample_and_can_be_earlier_within_prior_seven_seconds():
     df = _sixty_second_stage_df()
     # Visible shift row is 74 s, while shift_time_s deliberately disagrees.
     df.loc[74, "gear_shift"] = True
@@ -339,7 +342,7 @@ def test_sad_window_uses_displayed_shift_sample_and_can_be_earlier_within_prior_
 def test_sad_search_does_not_cross_previous_shift_and_trigger_is_inside_selected_window():
     df = _sixty_second_stage_df()
     # Previous shift at 70 s is a separate decision because the next qualifying
-    # shift occurs 7 s later, outside the fixed 5 s cluster.
+    # shift occurs exactly 7 s later; only gaps strictly less than 7 s cluster.
     for idx in [70, 77]:
         df.loc[idx, "gear_shift"] = True
         df.loc[idx, "shift_time_s"] = float(idx)
@@ -362,6 +365,28 @@ def test_sad_search_does_not_cross_previous_shift_and_trigger_is_inside_selected
     assert second["Trigger window start (s)"] >= second["Window start (s)"]
     assert second["Trigger window end (s)"] <= second["Window end (s)"]
     assert second["Trigger cadence (rpm)"] == 84.0
+
+
+def test_cluster_uses_lowest_one_second_within_three_seconds_before_first_shift():
+    df = _sixty_second_stage_df()
+    for idx in [74, 79]:
+        df.loc[idx, "gear_shift"] = True
+        df.loc[idx, "shift_time_s"] = float(idx)
+        df.loc[idx, "gear_shift_direction"] = "Easier"
+        df.loc[idx, "gear_from"] = "41 x 20"
+        df.loc[idx, "gear_to"] = "41 x 21"
+
+    # Only 71, 72, 73 s are searched for the clustered decision.
+    df.loc[df["elapsed_time_s"].between(71, 73), "cadence"] = [88.0, 79.0, 84.0]
+    out = bad_gear_windows(df, scope="Increasing")
+    event = out.loc[out["Stage"].eq(2)].iloc[0]
+    assert event["Shifts in cluster"] == 2
+    assert event["Search window start (s)"] == 71.0
+    assert event["Window start (s)"] == 72.0
+    assert event["Window end (s)"] == 73.0
+    assert event["Sad window duration (s)"] == 1.0
+    assert event["Cadence"] == 79.0
+    assert event["Trigger cadence (rpm)"] == 79.0
 
 
 def test_decreasing_trigger_cadence_is_highest_one_second_inside_selected_three_second_window():

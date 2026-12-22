@@ -70,7 +70,8 @@ def test_excel_export_pairs_selected_variables_into_dual_axis_chart():
     assert len(charts) == 1
     xml = charts[0]
     # Website-style pair: two line series and a secondary value axis.
-    assert xml.count("<c:ser>") == 2
+    assert xml.count("<c:ser>") == 3
+    assert xml.count("<c:errBars>") == 1
     assert xml.count("<c:valAx>") >= 2
     assert "dash" in xml.lower()
 
@@ -107,8 +108,10 @@ def test_excel_more_than_two_variables_creates_paired_charts():
     )
     charts = _chart_xml(payload)
     assert len(charts) == 2
-    assert charts[0].count("<c:ser>") == 2
-    assert charts[1].count("<c:ser>") == 1
+    assert charts[0].count("<c:ser>") == 3
+    assert charts[0].count("<c:errBars>") == 1
+    assert charts[1].count("<c:ser>") == 2
+    assert charts[1].count("<c:errBars>") == 1
 
 
 def test_excel_explicit_graph_pairs_can_reuse_same_left_variable():
@@ -138,7 +141,8 @@ def test_excel_explicit_graph_pairs_can_reuse_same_left_variable():
     )
     charts = _chart_xml(payload)
     assert len(charts) == 3
-    assert all(xml.count("<c:ser>") == 2 for xml in charts)
+    assert all(xml.count("<c:ser>") == 3 for xml in charts)
+    assert all(xml.count("<c:errBars>") == 1 for xml in charts)
     assert all(xml.count("<c:valAx>") >= 2 for xml in charts)
 
 
@@ -171,6 +175,24 @@ def test_grade_axis_export_contains_visible_grade_labels_and_tick_interval():
     assert "0%" in shared
     assert "1%" in shared
     assert 'tickLblSkip val="1"' in chart_xml
+
+
+def test_excel_grade_changes_are_vertical_error_bar_rules_and_hidden_from_legend():
+    data = single_graph_export_frame(
+        sample_df(),
+        {"Cadence (rpm)": "cadence", "Power (W)": "power"},
+    )
+    payload = graph_excel_bytes(
+        data,
+        ["Cadence (rpm)", "Power (W)"],
+        title="Grade marker test",
+        x_column="Grade (%)",
+    )
+    xml = _chart_xml(payload)[0]
+    assert '<c:errBars>' in xml
+    assert '<c:errDir val="y"/>' in xml
+    assert '<c:noEndCap val="1"/>' in xml
+    assert '<c:legendEntry><c:idx val="2"/><c:delete val="1"/></c:legendEntry>' in xml
 
 
 def test_tables_excel_bytes_creates_summary_sad_and_happy_sheets():
@@ -228,7 +250,8 @@ def test_folded_style_export_can_chart_two_phase_series_on_grade_axis():
     )
     charts = _chart_xml(payload)
     assert len(charts) == 1
-    assert charts[0].count("<c:ser>") == 2
+    assert charts[0].count("<c:ser>") == 3
+    assert charts[0].count("<c:errBars>") == 1
 
 
 def test_grade_axis_chart_explicitly_includes_hidden_helper_labels():
@@ -323,7 +346,8 @@ def test_each_crank_sheet_uses_requested_dual_axis_pairs():
     # First chart is the comparison Matched gear ratio, second is comparison Cadence.
     # Remaining two are the per-crank dual-axis charts.
     assert len(charts) == 4
-    assert all(xml.count("<c:ser>") == 2 for xml in charts[2:])
+    assert all(xml.count("<c:ser>") == 3 for xml in charts[2:])
+    assert all(xml.count("<c:errBars>") == 1 for xml in charts[2:])
     assert all(xml.count("<c:valAx>") >= 2 for xml in charts[2:])
     assert all("dash" in xml.lower() for xml in charts[2:])
 
@@ -397,3 +421,96 @@ def test_crank_sheet_axes_reuse_shared_rounded_comparison_domains():
     assert 'formatCode="0.0"' in charts[0]
     assert 'formatCode="0.0"' in charts[2]
     assert 'formatCode="0.0"' in charts[3]
+
+
+def test_excel_workbooks_include_analysis_notes_methodology_sheet():
+    data = single_graph_export_frame(
+        sample_df(),
+        {"Cadence (rpm)": "cadence", "Power (W)": "power"},
+    )
+    payload = graph_excel_bytes(
+        data,
+        ["Cadence (rpm)", "Power (W)"],
+        title="Notes test",
+        x_column="Grade (%)",
+        source_data=sample_df(),
+    )
+    with ZipFile(BytesIO(payload)) as zf:
+        workbook_xml = zf.read("xl/workbook.xml").decode("utf-8")
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+    assert 'name="Analysis Notes"' in workbook_xml
+    assert "Sad gear - isolated shift" in shared
+    assert "Sad gear - shift cluster" in shared
+    assert "Calculated gear ratio" in shared
+    assert "Matched gear ratio" in shared
+    assert "Grade timing and trainer/FIT delay" in shared
+
+
+def test_comparison_legends_use_only_crank_lengths_and_individual_titles_include_crank():
+    from src.exporters import comparison_crank_excel_bytes
+
+    data = pd.concat([
+        comparison_graph_export_frame(
+            {"Condition A": sample_df()},
+            {"Cadence (rpm)": "cadence"},
+            alignment="Elapsed time",
+        ),
+        comparison_graph_export_frame(
+            {"Condition B": sample_df()},
+            {"Cadence (rpm)": "cadence"},
+            alignment="Elapsed time",
+        ),
+    ], ignore_index=True)
+    payload = comparison_crank_excel_bytes(
+        data,
+        ["Cadence (rpm)"],
+        title="Crank labels",
+        x_column="Grade (%)",
+        condition_cranks={"Condition A": 135.0, "Condition B": 175.0},
+    )
+    charts = _chart_xml(payload)
+    # First chart is the combined comparison. It should identify the lines only by crank length.
+    assert "135 mm" in charts[0]
+    assert "175 mm" in charts[0]
+    assert "Condition A" not in charts[0]
+    assert "Condition B" not in charts[0]
+    # Per-crank chart titles include the crank length.
+    assert any("135 mm - Cadence (rpm)" in xml for xml in charts[1:])
+    assert any("175 mm - Cadence (rpm)" in xml for xml in charts[1:])
+
+
+def test_individual_crank_sheets_include_highlighted_raw_audit_table_to_right():
+    from src.exporters import comparison_crank_excel_bytes
+
+    df = sample_df().copy()
+    df["crank_torque_Nm"] = [20, 21, 22, 23, 24]
+    df["matched_gear_ratio"] = [2.1, 2.1, 2.0, 1.9, 1.9]
+    raw = df.iloc[:4].copy()
+    raw["Sad gear window"] = [False, True, True, False]
+    raw["Sad trigger cadence"] = [False, False, True, False]
+    raw["Happy gear window"] = [True, False, False, False]
+    raw["Gear window classification"] = ["Happy gear", "Sad gear", "Sad gear", ""]
+    data = comparison_graph_export_frame(
+        {"A": df},
+        {"Cadence (rpm)": "cadence"},
+        alignment="Elapsed time",
+    )
+    payload = comparison_crank_excel_bytes(
+        data,
+        ["Cadence (rpm)"],
+        title="Raw audit",
+        x_column="Grade (%)",
+        condition_cranks={"A": 135.0},
+        raw_data_by_condition={"A": raw},
+        source_data={"A": df},
+    )
+    with ZipFile(BytesIO(payload)) as zf:
+        shared = zf.read("xl/sharedStrings.xml").decode("utf-8")
+        styles = zf.read("xl/styles.xml").decode("utf-8").upper()
+    assert "135 mm raw data with Sad / Happy windows" in shared
+    assert "Crank torque (N*m)" in shared
+    assert "Matched gear ratio" in shared
+    assert "Classification" in shared
+    assert "D9EAD3" in styles  # Happy
+    assert "F4CCCC" in styles  # Sad
+    assert "EA9999" in styles  # Trigger
