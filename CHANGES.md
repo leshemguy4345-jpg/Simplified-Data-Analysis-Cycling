@@ -237,3 +237,9 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Added the actual elapsed grade-change time below every vertical grade-change rule in Excel charts.
 - Combined crank charts show crank-specific grade-change times at each shared stage boundary.
 - Grade-change time labels are chart-attached data labels, so they remain aligned when charts are moved or resized.
+
+## Multi-file Sad/Happy crank comparison workbook
+- Added one focused Excel download with three phase sheets: Increasing grade, Decreasing grade, and Whole trial.
+- Comparison rows are limited to Power, Cadence, Crank torque, Crank angular velocity, and Tangential pedal force.
+- Rows are ordered by variable first, then crank length, e.g. Power 135/155/175 followed by Cadence 135/155/175.
+- Detailed per-phase Sad/Happy event CSV downloads remain available in the app.

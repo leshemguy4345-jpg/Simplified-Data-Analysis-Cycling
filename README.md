@@ -133,3 +133,6 @@ Excel workbooks include an **Analysis Notes** worksheet explaining the analysis 
 
 ### Excel grade-change labels
 Exported Excel charts show crank length in the chart title when crank metadata are available. Vertical grade-change rules include the actual elapsed transition time at the bottom of each rule. In multi-crank comparison charts, the shared boundary label reports the transition time for each crank condition.
+
+### Focused multi-file Sad/Happy Excel comparison
+The multi-file Sad vs Happy section includes a single comparison workbook with Increasing grade, Decreasing grade, and Whole trial sheets. Each sheet focuses on Power, Cadence, Crank torque, Crank angular velocity, and Tangential pedal force, with rows grouped by variable and ordered by crank length for direct comparison across crank conditions.

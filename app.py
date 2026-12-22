@@ -11,7 +11,7 @@ import streamlit as st
 from src.calculations import add_derived_variables
 from src.fit_parser import parse_fit_upload
 from src.folded import folded_difference_table, folded_stage_summary
-from src.exporters import comparison_crank_excel_bytes, comparison_graph_export_frame, graph_excel_bytes, raw_data_excel_bytes, single_graph_export_frame, tables_excel_bytes
+from src.exporters import comparison_crank_excel_bytes, comparison_graph_export_frame, graph_excel_bytes, multi_sad_happy_comparison_excel_bytes, raw_data_excel_bytes, single_graph_export_frame, tables_excel_bytes
 from gear_windows_clustered import CORE_VARIABLES, bad_gear_windows, happy_gear_windows, paired_gear_windows, bad_happy_summary, compare_bad_happy, gear_window_membership
 from src.gearing import straight_block_teeth
 from src.interactive import section_metadata, section_summary, selected_section
@@ -1448,6 +1448,7 @@ def compare_mode() -> None:
                 "Transition MAD (s)": st.column_config.NumberColumn(format="%.1f"),
             },
         )
+    condition_cranks = {item["label"]: float(item["crank"]) for item in conditions}
     tabs = st.tabs(["Compare traces", "Sad vs happy gear", "Folded comparison"])
     with tabs[0]:
         options = list(MAIN_GRAPH_OPTIONS)
@@ -1459,7 +1460,6 @@ def compare_mode() -> None:
         alignment = c3.selectbox("Alignment", ["Stage aligned (0-100% within each stage)", "Elapsed time"], key="multi_align")
         left_variable = MAIN_GRAPH_OPTIONS[left_label]
         right_variable = MAIN_GRAPH_OPTIONS[right_label]
-        condition_cranks = {item["label"]: float(item["crank"]) for item in conditions}
         compare_dual_line_chart(
             analyses, left_label, left_variable, right_label, right_variable, alignment,
             condition_cranks=condition_cranks,
@@ -1477,6 +1477,36 @@ def compare_mode() -> None:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
         st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad isolated shift = the most extreme 3 s mean cadence found within up to 7 s before the shift. Sad shift cluster = if another shift follows <7 s after the first, search the 3 s before that first shift and select the most extreme 1 s cadence interval. Increasing grade uses low cadence; decreasing grade uses high cadence. The lookback does not cross a previous shift or stage start.")
+        focus_variables = {
+            name: CORE_VARIABLES[name]
+            for name in ["Power", "Cadence", "Crank torque", "Crank angular velocity", "Tangential pedal force"]
+        }
+        comparison_summaries = {
+            "Increasing grade": compare_bad_happy(
+                analyses, variables=focus_variables, sad_window_s=3.0, happy_window_s=5.0, scope="Increasing"
+            ),
+            "Decreasing grade": compare_bad_happy(
+                analyses, variables=focus_variables, sad_window_s=3.0, happy_window_s=5.0, scope="Decreasing"
+            ),
+            "Whole trial": compare_bad_happy(
+                analyses, variables=focus_variables, sad_window_s=3.0, happy_window_s=5.0, scope="Whole trial"
+            ),
+        }
+        st.download_button(
+            "Download 3-section Sad/Happy crank comparison Excel",
+            multi_sad_happy_comparison_excel_bytes(
+                comparison_summaries,
+                condition_cranks=condition_cranks,
+                source_data=analyses,
+            ),
+            "multi_file_sad_happy_crank_comparison.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="multi_sad_happy_three_section_xlsx",
+        )
+        st.caption(
+            "Excel comparison sheets focus on Power, Cadence, Crank torque, Crank angular velocity, and Tangential pedal force. "
+            "Rows are grouped by variable, then ordered by crank length."
+        )
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),
@@ -1499,26 +1529,14 @@ def compare_mode() -> None:
                         happy_parts.append(happy_part)
                 sad_events = pd.concat(sad_parts, ignore_index=True) if sad_parts else pd.DataFrame()
                 happy_events = pd.concat(happy_parts, ignore_index=True) if happy_parts else pd.DataFrame()
-                d1, d2 = st.columns(2)
                 if not bh.empty:
-                    d1.download_button(
+                    st.download_button(
                         "Download multi-file Sad/Happy summary CSV",
                         bh.to_csv(index=False).encode(),
                         f"multi_file_sad_happy_{slug}.csv",
                         "text/csv",
                         key=f"multi_sad_happy_{slug}_dl",
                     )
-                d2.download_button(
-                    "Download all multi-file Sad/Happy tables Excel",
-                    tables_excel_bytes(
-                        {"Summary": bh, "Sad gear events": sad_events, "Happy gear events": happy_events},
-                        title=f"Multi-file Sad vs Happy - {label}",
-                        source_data=analyses,
-                    ),
-                    f"multi_file_sad_happy_tables_{slug}.xlsx",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    key=f"multi_sad_happy_{slug}_xlsx",
-                )
                 c1, c2 = st.columns(2)
                 with c1:
                     with st.expander(f"Sad gear events ({len(sad_events)})", expanded=False):
