@@ -192,7 +192,7 @@ def test_excel_grade_changes_are_vertical_error_bar_rules_and_hidden_from_legend
     assert '<c:errBars>' in xml
     assert '<c:errDir val="y"/>' in xml
     assert '<c:noEndCap val="1"/>' in xml
-    assert '<c:legendEntry><c:idx val="2"/><c:delete val="1"/></c:legendEntry>' in xml
+    assert '<c:legendEntry><c:idx val="1"/><c:delete val="1"/></c:legendEntry>' in xml
 
 
 def test_tables_excel_bytes_creates_summary_sad_and_happy_sheets():
@@ -475,8 +475,33 @@ def test_comparison_legends_use_only_crank_lengths_and_individual_titles_include
     assert "Condition A" not in charts[0]
     assert "Condition B" not in charts[0]
     # Per-crank chart titles include the crank length.
-    assert any("135 mm - Cadence (rpm)" in xml for xml in charts[1:])
-    assert any("175 mm - Cadence (rpm)" in xml for xml in charts[1:])
+    assert any("Cadence (rpm) 135 mm" in xml for xml in charts[1:])
+    assert any("Cadence (rpm) 175 mm" in xml for xml in charts[1:])
+
+
+def test_individual_dual_axis_legend_keeps_both_variables_and_hides_grade_change():
+    from src.exporters import comparison_crank_excel_bytes
+
+    df = sample_df().copy()
+    df["matched_gear_ratio"] = [2.1, 2.1, 2.0, 1.9, 1.9]
+    data = comparison_graph_export_frame(
+        {"A": df},
+        {"Matched gear ratio": "matched_gear_ratio", "Cadence (rpm)": "cadence"},
+        alignment="Elapsed time",
+    )
+    payload = comparison_crank_excel_bytes(
+        data,
+        ["Matched gear ratio", "Cadence (rpm)"],
+        title="Legend audit",
+        x_column="Grade (%)",
+        condition_cranks={"A": 135.0},
+        graph_pairs=[("Matched gear ratio", "Cadence (rpm)")],
+    )
+    charts = _chart_xml(payload)
+    individual = next(xml for xml in charts if "Matched gear ratio + Cadence (rpm) 135 mm" in xml)
+    assert "Matched gear ratio" in individual
+    assert "Cadence (rpm)" in individual
+    assert '<c:legendEntry><c:idx val="1"/><c:delete val="1"/></c:legendEntry>' in individual
 
 
 def test_individual_crank_sheets_include_highlighted_raw_audit_table_to_right():
