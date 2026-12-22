@@ -246,7 +246,12 @@ def _add_grade_change_series(
     chart-bound vertical rules that stay aligned when the chart is resized.
     Returns the zero-based series index so it can be removed from the legend.
     """
-    marker_series_index = len(chart.series)
+    # XlsxWriter serializes primary-axis series before secondary-axis series,
+    # regardless of the order in which they were added. Legend entry indexes
+    # follow that serialized order. Since the grade-change helper is a primary
+    # axis series, its legend index is the number of existing primary-axis
+    # series, not simply len(chart.series).
+    marker_series_index = sum(1 for series in chart.series if not series.get("y2_axis"))
     chart.add_series({
         "name": "Grade change",
         "categories": [data_sheet_name, first_row, category_idx, last_row, category_idx],
@@ -1008,7 +1013,7 @@ def comparison_crank_excel_bytes(
                 ))
                 next_helper_col += 1
             pair_title = left_var if not right_var else f"{left_var} + {right_var}"
-            chart_title = f"{crank_text} - {pair_title}"
+            chart_title = f"{pair_title} {crank_text}"
             style_chart(chart, chart_title, marker_legend_indices)
             ws.insert_chart(5 + chart_idx * 23, 1, chart)
 
