@@ -130,3 +130,6 @@ Sad gear uses two decision types. For an isolated qualifying shift, the app sear
 
 ### Excel audit notes and crank sheets
 Excel workbooks include an **Analysis Notes** worksheet explaining the analysis definitions and equations, including Happy/Sad gear, trigger cadence, calculated and matched gear ratios, grade detection, automatic FIT-grade delay correction, and raw-data highlighting. Multi-crank workbooks use crank length as the comparison-chart legend. Each individual crank sheet includes the crank length in chart titles and a highlighted raw-data audit table to the right of the charts with time, grade, cadence, crank torque, matched gear ratio, and Sad/Happy classifications.
+
+### Excel grade-change labels
+Exported Excel charts show crank length in the chart title when crank metadata are available. Vertical grade-change rules include the actual elapsed transition time at the bottom of each rule. In multi-crank comparison charts, the shared boundary label reports the transition time for each crank condition.

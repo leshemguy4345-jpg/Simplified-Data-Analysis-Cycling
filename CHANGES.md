@@ -231,3 +231,9 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 
 - Excel chart titles now place crank length at the end of each individual-crank chart title.
 - Fixed dual-axis Excel legends so the right-axis variable remains visible and the Grade change helper stays hidden.
+
+## Excel chart crank headers and grade-change time labels
+- Added crank length to exported chart titles. Individual crank charts end with the crank length (for example, `Matched gear ratio + Cadence (rpm) 135 mm`). Combined crank-comparison chart titles list the compared crank lengths.
+- Added the actual elapsed grade-change time below every vertical grade-change rule in Excel charts.
+- Combined crank charts show crank-specific grade-change times at each shared stage boundary.
+- Grade-change time labels are chart-attached data labels, so they remain aligned when charts are moved or resized.
