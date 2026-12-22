@@ -1136,6 +1136,76 @@ def comparison_crank_excel_bytes(
     return output.getvalue()
 
 
+MULTI_SAD_HAPPY_VARIABLE_ORDER = [
+    "Power",
+    "Cadence",
+    "Crank torque",
+    "Crank angular velocity",
+    "Tangential pedal force",
+]
+
+
+def _ordered_multi_sad_happy_summary(
+    frame: pd.DataFrame,
+    condition_cranks: Mapping[str, float],
+) -> pd.DataFrame:
+    """Filter and order a multi-file Sad/Happy summary for crank comparison."""
+    columns = [
+        "Variable",
+        "Crank length (mm)",
+        "Units",
+        "Sad gear windows",
+        "Sad gear mean",
+        "Sad gear SD",
+        "Happy gear windows",
+        "Happy gear mean",
+        "Happy gear SD",
+        "Sad - happy",
+    ]
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=columns)
+
+    work = frame.copy()
+    if "Variable" not in work.columns or "Condition" not in work.columns:
+        return pd.DataFrame(columns=columns)
+
+    work = work.loc[work["Variable"].isin(MULTI_SAD_HAPPY_VARIABLE_ORDER)].copy()
+    work["Crank length (mm)"] = pd.to_numeric(
+        work["Condition"].astype(str).map({str(k): float(v) for k, v in condition_cranks.items()}),
+        errors="coerce",
+    )
+    order = {name: idx for idx, name in enumerate(MULTI_SAD_HAPPY_VARIABLE_ORDER)}
+    work["__variable_order"] = work["Variable"].map(order)
+    work = work.sort_values(
+        ["__variable_order", "Crank length (mm)", "Condition"],
+        kind="stable",
+        na_position="last",
+    )
+    for col in columns:
+        if col not in work.columns:
+            work[col] = np.nan
+    return work[columns].reset_index(drop=True)
+
+
+def multi_sad_happy_comparison_excel_bytes(
+    summaries: Mapping[str, pd.DataFrame],
+    *,
+    condition_cranks: Mapping[str, float],
+    source_data: pd.DataFrame | Mapping[str, pd.DataFrame] | None = None,
+    title: str = "Multi-file Sad vs Happy crank comparison",
+) -> bytes:
+    """Create one focused Sad/Happy comparison workbook with three phase sheets.
+
+    Each sheet is ordered by variable first, then crank length, so values from
+    different crank conditions sit directly next to one another for comparison.
+    """
+    ordered = {
+        str(sheet_name): _ordered_multi_sad_happy_summary(frame, condition_cranks)
+        for sheet_name, frame in summaries.items()
+    }
+    return tables_excel_bytes(ordered, title=title, source_data=source_data)
+
+
 def tables_excel_bytes(
     tables: Mapping[str, pd.DataFrame],
     *,
