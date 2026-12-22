@@ -102,11 +102,31 @@ def protocol_inputs(prefix: str) -> dict:
             value=True, key=f"{prefix}_refine",
             help="Recommended when grade changes were made by hand a few seconds early or late.",
         )
-        lag = st.number_input(
-            "Grade channel delay (s), advanced", min_value=0.0, max_value=15.0, value=0.0,
-            step=0.5, format="%.1f", key=f"{prefix}_lag",
+        auto_lag = st.checkbox(
+            "Automatically estimate and correct FIT grade-channel delay",
+            value=True, key=f"{prefix}_auto_grade_lag", disabled=not refine,
+            help=(
+                "Uses the median timing offset of the detected FIT-grade responses as the systematic "
+                "recording delay for this file. Individual early/late transitions relative to that median are preserved."
+            ),
         )
-    return {"protocol_start_offset_s": float(start_offset), "protocol_refine_boundaries": bool(refine), "protocol_grade_lag_s": float(lag)}
+        if refine and auto_lag:
+            st.caption(
+                "Experimental: the app estimates one systematic FIT-grade delay per file and subtracts it from "
+                "the detected transitions. Turn this off to return to the previous boundary behavior."
+            )
+            lag = 0.0
+        else:
+            lag = st.number_input(
+                "Grade channel delay (s), advanced", min_value=0.0, max_value=15.0, value=0.0,
+                step=0.5, format="%.1f", key=f"{prefix}_lag", disabled=not refine,
+            )
+    return {
+        "protocol_start_offset_s": float(start_offset),
+        "protocol_refine_boundaries": bool(refine),
+        "protocol_grade_lag_s": float(lag),
+        "protocol_auto_grade_lag": bool(auto_lag and refine),
+    }
 
 
 def process(raw: pd.DataFrame, crank_mm: float, setup: dict, protocol: dict) -> pd.DataFrame:
@@ -122,7 +142,43 @@ def process(raw: pd.DataFrame, crank_mm: float, setup: dict, protocol: dict) -> 
         protocol_start_offset_s=protocol["protocol_start_offset_s"],
         protocol_refine_boundaries=protocol["protocol_refine_boundaries"],
         protocol_grade_lag_s=protocol["protocol_grade_lag_s"],
+        protocol_auto_grade_lag=protocol["protocol_auto_grade_lag"],
     )
+
+
+def _grade_lag_status(df: pd.DataFrame) -> str | None:
+    if df.empty or "protocol_grade_lag_s_used" not in df.columns:
+        return None
+    lag = pd.to_numeric(df["protocol_grade_lag_s_used"], errors="coerce").dropna()
+    if lag.empty:
+        return None
+    auto = bool(df["protocol_grade_lag_auto"].iloc[0]) if "protocol_grade_lag_auto" in df.columns else False
+    refined = int(pd.to_numeric(df.get("protocol_boundaries_refined"), errors="coerce").dropna().iloc[0]) if "protocol_boundaries_refined" in df.columns else 0
+    if auto:
+        mad_series = pd.to_numeric(df.get("protocol_grade_lag_mad_s"), errors="coerce").dropna()
+        mad_text = f", transition MAD {float(mad_series.iloc[0]):.1f} s" if not mad_series.empty else ""
+        return f"Automatic FIT-grade delay correction: {float(lag.iloc[0]):.1f} s used ({refined} refined transitions{mad_text})."
+    return f"FIT-grade boundary refinement: manual delay correction {float(lag.iloc[0]):.1f} s ({refined} refined transitions)."
+
+
+def _multi_grade_lag_table(analyses: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    rows = []
+    for condition, frame in analyses.items():
+        if frame.empty or "protocol_grade_lag_s_used" not in frame.columns:
+            continue
+        lag = pd.to_numeric(frame["protocol_grade_lag_s_used"], errors="coerce").dropna()
+        if lag.empty:
+            continue
+        mad = pd.to_numeric(frame.get("protocol_grade_lag_mad_s"), errors="coerce").dropna()
+        refined = pd.to_numeric(frame.get("protocol_boundaries_refined"), errors="coerce").dropna()
+        rows.append({
+            "Condition": str(condition),
+            "Auto correction": bool(frame["protocol_grade_lag_auto"].iloc[0]) if "protocol_grade_lag_auto" in frame.columns else False,
+            "Delay used (s)": float(lag.iloc[0]),
+            "Transition MAD (s)": float(mad.iloc[0]) if not mad.empty else np.nan,
+            "Refined transitions": int(refined.iloc[0]) if not refined.empty else 0,
+        })
+    return pd.DataFrame(rows)
 
 
 def stage_boundary_frame(df: pd.DataFrame) -> pd.DataFrame:
@@ -950,6 +1006,9 @@ def single_mode() -> None:
         st.info("Click **Calculate / update analysis** after the setup is ready.")
         return
     st.success(f"Analysis ready: {len(df):,} recorded samples")
+    lag_status = _grade_lag_status(df)
+    if lag_status:
+        st.caption(lag_status)
     tabs = st.tabs(["Graph", "Sad vs happy gear", "Folded comparison", "Raw data"])
     with tabs[0]:
         c1, c2 = st.columns(2)
@@ -1350,6 +1409,16 @@ def compare_mode() -> None:
     if not isinstance(analyses, dict) or st.session_state.get("simple_multi_signature") != signature:
         st.info("Click **Process / update comparison** after the setup is ready."); return
     st.success("Comparison ready: " + " vs ".join(analyses))
+    lag_table = _multi_grade_lag_table(analyses)
+    if not lag_table.empty:
+        st.caption("Grade-boundary timing used for each file:")
+        st.dataframe(
+            lag_table, hide_index=True, width="stretch",
+            column_config={
+                "Delay used (s)": st.column_config.NumberColumn(format="%.1f"),
+                "Transition MAD (s)": st.column_config.NumberColumn(format="%.1f"),
+            },
+        )
     tabs = st.tabs(["Compare traces", "Sad vs happy gear", "Folded comparison"])
     with tabs[0]:
         options = list(MAIN_GRAPH_OPTIONS)

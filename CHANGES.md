@@ -213,3 +213,5 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Comparison graphs now show grade-change markers too; stage-aligned comparisons expose each condition's exact transition times in the marker tooltip.
 
 - Added vertical gray grade-change rules to native Excel charts (single-file and multi-crank exports). The rules are chart-bound and remain aligned when resized.
+
+- Added optional automatic per-file FIT grade-channel lag correction for stage boundaries. It estimates the median detected response delay, preserves relative early/late transitions, and can be disabled to restore the previous boundary behavior.

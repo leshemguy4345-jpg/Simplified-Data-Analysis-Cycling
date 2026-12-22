@@ -122,3 +122,5 @@ Matched front/rear gear labels are inferred as a sequence rather than independen
 
 ### Front-chainring inference and shift labels
 The FIT file does not directly identify the front chainring, so front/rear gear combinations are inferred from speed, cadence, the entered drivetrain, and protocol phase. The matcher keeps the front-ring path monotonic through each half of the protocol. The robust shift detector also preserves the locally inferred chainring state when displaying `gear_from` and `gear_to`, preventing near-equivalent ratios from another part of the ride from creating implausible apparent front-ring reversals.
+
+- Added optional automatic per-file FIT grade-channel lag correction for stage boundaries. It estimates the median detected response delay, preserves relative early/late transitions, and can be disabled to restore the previous boundary behavior.
