@@ -211,3 +211,5 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Added strong vertical grade-change markers to the main and zoomed single-file graphs.
 - Each single-file marker is labeled with the exact/refined elapsed time of the transition.
 - Comparison graphs now show grade-change markers too; stage-aligned comparisons expose each condition's exact transition times in the marker tooltip.
+
+- Added vertical gray grade-change rules to native Excel charts (single-file and multi-crank exports). The rules are chart-bound and remain aligned when resized.
