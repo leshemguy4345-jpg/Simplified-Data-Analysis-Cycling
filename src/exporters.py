@@ -168,6 +168,101 @@ def _grade_axis_labels(data: pd.DataFrame) -> list[str]:
     return labels
 
 
+def _grade_change_mask(data: pd.DataFrame, condition_column: str | None = None) -> np.ndarray:
+    """Boolean mask for the first sample of each new stage.
+
+    When multiple conditions are stacked in one export table, each condition is
+    evaluated independently so the first row of a new condition is not mistaken
+    for a grade change.
+    """
+    mask = np.zeros(len(data), dtype=bool)
+    if data.empty or "Stage" not in data.columns:
+        return mask
+
+    def mark_rows(row_positions: np.ndarray) -> None:
+        if row_positions.size == 0:
+            return
+        stage = pd.to_numeric(data.iloc[row_positions]["Stage"], errors="coerce").reset_index(drop=True)
+        changed = stage.ne(stage.shift()) & stage.notna()
+        if len(changed):
+            changed.iloc[0] = False
+        mask[row_positions] = changed.to_numpy(dtype=bool)
+
+    if condition_column and condition_column in data.columns:
+        values = data[condition_column].astype("string")
+        for condition in pd.unique(values):
+            rows = np.flatnonzero(values.eq(condition).fillna(False).to_numpy())
+            mark_rows(rows)
+    else:
+        mark_rows(np.arange(len(data), dtype=int))
+    return mask
+
+
+def _write_grade_change_helper(
+    worksheet,
+    data: pd.DataFrame,
+    *,
+    column_idx: int,
+    domain: tuple[float, float] | None,
+    condition_column: str | None = None,
+) -> tuple[int, float] | None:
+    """Write hidden Y values used to draw grade-change error-bar rules."""
+    if domain is None:
+        return None
+    mask = _grade_change_mask(data, condition_column)
+    if not bool(mask.any()):
+        return None
+
+    low, high = map(float, domain)
+    if not np.isfinite(low) or not np.isfinite(high) or high <= low:
+        return None
+    midpoint = (low + high) / 2.0
+    half_span = (high - low) / 2.0
+
+    worksheet.write(0, column_idx, "__Grade change marker")
+    for excel_row, is_change in enumerate(mask, start=1):
+        if is_change:
+            worksheet.write_number(excel_row, column_idx, midpoint)
+        else:
+            worksheet.write_blank(excel_row, column_idx, None)
+    worksheet.set_column(column_idx, column_idx, None, None, {"hidden": True})
+    return column_idx, half_span
+
+
+def _add_grade_change_series(
+    chart,
+    *,
+    data_sheet_name: str,
+    first_row: int,
+    last_row: int,
+    category_idx: int,
+    marker_column_idx: int,
+    half_span: float,
+) -> int:
+    """Add vertical grade-change rules to an Excel line chart.
+
+    A hidden helper series is plotted at the midpoint of the primary Y axis.
+    Fixed Y-error bars extend from the axis minimum to maximum, producing true
+    chart-bound vertical rules that stay aligned when the chart is resized.
+    Returns the zero-based series index so it can be removed from the legend.
+    """
+    marker_series_index = len(chart.series)
+    chart.add_series({
+        "name": "Grade change",
+        "categories": [data_sheet_name, first_row, category_idx, last_row, category_idx],
+        "values": [data_sheet_name, first_row, marker_column_idx, last_row, marker_column_idx],
+        "line": {"none": True},
+        "marker": {"type": "none"},
+        "y_error_bars": {
+            "type": "fixed",
+            "value": float(half_span),
+            "end_style": 0,
+            "line": {"color": "#777777", "width": 1.0},
+        },
+    })
+    return marker_series_index
+
+
 def _pair_variables(variable_labels: list[str]) -> list[tuple[str, str | None]]:
     labels = list(variable_labels)
     return [(labels[i], labels[i + 1] if i + 1 < len(labels) else None) for i in range(0, len(labels), 2)]
@@ -275,7 +370,7 @@ def graph_excel_bytes(
     charts_ws.write("A3", f"X axis: {x_column}")
     charts_ws.write(
         "A4",
-        "Charts mirror the website: solid line = left axis; dashed line = right axis; Y-axis limits use the same padded visible-data rule.",
+        "Charts mirror the website: solid line = left axis; dashed line = right axis; vertical gray rules = grade changes; Y-axis limits use the same padded visible-data rule.",
         note_fmt,
     )
 
@@ -314,6 +409,9 @@ def graph_excel_bytes(
         if condition is not None
     }
 
+    next_helper_col = len(columns)
+    marker_source = next(_series_rows(export_data, condition_column), None)
+
     for chart_idx, (left_var, right_var) in enumerate(pairs):
         chart = workbook.add_chart({"type": "line"})
         if x_column == "Grade (%)":
@@ -348,6 +446,21 @@ def graph_excel_bytes(
         if right_var:
             _set_website_axis(chart, axis="y2", label=right_var, domain=right_domain)
 
+        marker_legend_indices: list[int] = []
+        if marker_source is not None:
+            _condition, marker_first, marker_last = marker_source
+            marker_helper = _write_grade_change_helper(
+                data_ws, export_data, column_idx=next_helper_col, domain=left_domain,
+                condition_column=condition_column,
+            )
+            if marker_helper is not None:
+                marker_col, half_span = marker_helper
+                marker_legend_indices.append(_add_grade_change_series(
+                    chart, data_sheet_name="Graph Data", first_row=marker_first, last_row=marker_last,
+                    category_idx=category_idx, marker_column_idx=marker_col, half_span=half_span,
+                ))
+                next_helper_col += 1
+
         if x_column == "Grade (%)":
             chart.set_x_axis({
                 "name": "Grade (%)",
@@ -369,7 +482,10 @@ def graph_excel_bytes(
 
         chart_title = left_var if not right_var else f"{left_var} + {right_var}"
         chart.set_title({"name": chart_title})
-        chart.set_legend({"position": "bottom"})
+        legend_options = {"position": "bottom"}
+        if marker_legend_indices:
+            legend_options["delete_series"] = marker_legend_indices
+        chart.set_legend(legend_options)
         chart.set_chartarea({"fill": {"color": "#FFFFFF"}, "border": {"none": True}})
         chart.set_plotarea({"fill": {"color": "#FFFFFF"}, "border": {"color": "#D9D9D9"}})
         chart.set_size({"width": 900, "height": 460})
@@ -543,9 +659,12 @@ def comparison_crank_excel_bytes(
                 "name_font": {"color": "#333333", "bold": True},
             })
 
-    def style_chart(chart, chart_title: str):
+    def style_chart(chart, chart_title: str, marker_legend_indices: list[int] | None = None):
         chart.set_title({"name": chart_title})
-        chart.set_legend({"position": "top"})
+        legend_options = {"position": "top"}
+        if marker_legend_indices:
+            legend_options["delete_series"] = marker_legend_indices
+        chart.set_legend(legend_options)
         chart.set_chartarea({"fill": {"color": "#FFFFFF"}, "border": {"none": True}})
         chart.set_plotarea({"fill": {"color": "#FFFFFF"}, "border": {"color": "#D9D9D9"}})
         chart.set_size({"width": 820, "height": 430})
@@ -556,7 +675,10 @@ def comparison_crank_excel_bytes(
     comparison_ws.write("A1", title, info_fmt)
     comparison_ws.write("A2", "Comparison across crank lengths")
     comparison_ws.write("A3", f"X axis: {x_column}")
-    comparison_ws.write("A4", "Each chart overlays all crank-length conditions for one variable.", note_fmt)
+    comparison_ws.write("A4", "Each chart overlays all crank-length conditions for one variable. Vertical gray rules mark grade changes.", note_fmt)
+
+    next_helper_col = len(columns)
+    comparison_marker_source = next(_series_rows(export_data, condition_column), None)
 
     for chart_idx, variable in enumerate(comparison_variables):
         chart = workbook.add_chart({"type": "line"})
@@ -570,8 +692,23 @@ def comparison_crank_excel_bytes(
                 "values": [data_ws.name, first, var_idx, last, var_idx],
                 "line": {"color": color_by_condition[str(condition)], "width": 2.0},
             })
-        _set_website_axis(chart, axis="y", label=variable, domain=shared_domains.get(variable))
-        style_chart(chart, variable)
+        variable_domain = shared_domains.get(variable)
+        _set_website_axis(chart, axis="y", label=variable, domain=variable_domain)
+        marker_legend_indices: list[int] = []
+        if comparison_marker_source is not None:
+            _condition, marker_first, marker_last = comparison_marker_source
+            marker_helper = _write_grade_change_helper(
+                data_ws, export_data, column_idx=next_helper_col, domain=variable_domain,
+                condition_column=condition_column,
+            )
+            if marker_helper is not None:
+                marker_col, half_span = marker_helper
+                marker_legend_indices.append(_add_grade_change_series(
+                    chart, data_sheet_name=data_ws.name, first_row=marker_first, last_row=marker_last,
+                    category_idx=category_idx, marker_column_idx=marker_col, half_span=half_span,
+                ))
+                next_helper_col += 1
+        style_chart(chart, variable, marker_legend_indices)
         row = 7 + (chart_idx // 2) * 23
         col = 0 if chart_idx % 2 == 0 else 13
         comparison_ws.insert_chart(row, col, chart)
@@ -593,7 +730,7 @@ def comparison_crank_excel_bytes(
         ws.write("A1", f"Crank length: {crank_text}", info_fmt)
         ws.write("A2", f"Condition: {condition}")
         ws.write("A3", f"X axis: {x_column}")
-        ws.write("A4", "Solid line = left axis; dashed line = right axis.", note_fmt)
+        ws.write("A4", "Solid line = left axis; dashed line = right axis; vertical gray rules = grade changes.", note_fmt)
 
         for chart_idx, (left_var, right_var) in enumerate(pairs):
             chart = workbook.add_chart({"type": "line"})
@@ -613,11 +750,24 @@ def comparison_crank_excel_bytes(
                     "y2_axis": True,
                     "line": {"color": "#E45756", "width": 2.0, "dash_type": "dash"},
                 })
-            _set_website_axis(chart, axis="y", label=left_var, domain=shared_domains.get(left_var))
+            left_domain = shared_domains.get(left_var)
+            _set_website_axis(chart, axis="y", label=left_var, domain=left_domain)
             if right_var:
                 _set_website_axis(chart, axis="y2", label=right_var, domain=shared_domains.get(right_var))
+            marker_legend_indices: list[int] = []
+            marker_helper = _write_grade_change_helper(
+                data_ws, export_data, column_idx=next_helper_col, domain=left_domain,
+                condition_column=condition_column,
+            )
+            if marker_helper is not None:
+                marker_col, half_span = marker_helper
+                marker_legend_indices.append(_add_grade_change_series(
+                    chart, data_sheet_name=data_ws.name, first_row=first, last_row=last,
+                    category_idx=category_idx, marker_column_idx=marker_col, half_span=half_span,
+                ))
+                next_helper_col += 1
             chart_title = left_var if not right_var else f"{left_var} + {right_var}"
-            style_chart(chart, chart_title)
+            style_chart(chart, chart_title, marker_legend_indices)
             ws.insert_chart(5 + chart_idx * 23, 1, chart)
 
     workbook.close()
@@ -708,11 +858,14 @@ def raw_data_excel_bytes(data: pd.DataFrame, *, title: str = "Cycling FIT Lab Si
     happy_num = workbook.add_format({"bg_color": "#D9EAD3", "num_format": "0.000"})
     sad_fmt = workbook.add_format({"bg_color": "#F4CCCC"})
     sad_num = workbook.add_format({"bg_color": "#F4CCCC", "num_format": "0.000"})
+    trigger_fmt = workbook.add_format({"bg_color": "#EA9999"})
+    trigger_num = workbook.add_format({"bg_color": "#EA9999", "num_format": "0.000"})
     happy_flag_fmt = workbook.add_format({"bg_color": "#B6D7A8", "bold": True})
     sad_flag_fmt = workbook.add_format({"bg_color": "#E6B8AF", "bold": True})
+    trigger_flag_fmt = workbook.add_format({"bg_color": "#CC6666", "bold": True})
 
     ws.write("A1", title, title_fmt)
-    ws.write("A2", "Happy gear window samples are green. Sad gear window samples are red. If a sample belongs to both, red row highlighting takes precedence and both flag columns remain TRUE.", note_fmt)
+    ws.write("A2", "Happy gear window samples are green. Sad gear samples are light red. The 1-second trigger cadence inside each Sad window is darker red. If windows overlap, Sad/trigger highlighting takes precedence and all flag columns remain TRUE.", note_fmt)
 
     start_row = 3
     columns = list(data.columns)
@@ -720,17 +873,21 @@ def raw_data_excel_bytes(data: pd.DataFrame, *, title: str = "Cycling FIT Lab Si
         ws.write(start_row, col_idx, name, header_fmt)
 
     sad_col = columns.index("Sad gear window") if "Sad gear window" in columns else None
+    trigger_col = columns.index("Sad trigger cadence") if "Sad trigger cadence" in columns else None
     happy_col = columns.index("Happy gear window") if "Happy gear window" in columns else None
 
     for data_idx, row in enumerate(data.itertuples(index=False, name=None), start=start_row + 1):
         sad = bool(row[sad_col]) if sad_col is not None and row[sad_col] is not None else False
+        trigger = bool(row[trigger_col]) if trigger_col is not None and row[trigger_col] is not None else False
         happy = bool(row[happy_col]) if happy_col is not None and row[happy_col] is not None else False
-        row_fmt = sad_fmt if sad else happy_fmt if happy else None
-        row_num_fmt = sad_num if sad else happy_num if happy else normal_num
+        row_fmt = trigger_fmt if trigger else sad_fmt if sad else happy_fmt if happy else None
+        row_num_fmt = trigger_num if trigger else sad_num if sad else happy_num if happy else normal_num
         for col_idx, value in enumerate(row):
             clean = _excel_safe(value)
             cell_fmt = row_fmt
-            if col_idx == sad_col and sad:
+            if col_idx == trigger_col and trigger:
+                cell_fmt = trigger_flag_fmt
+            elif col_idx == sad_col and sad:
                 cell_fmt = sad_flag_fmt
             elif col_idx == happy_col and happy:
                 cell_fmt = happy_flag_fmt
