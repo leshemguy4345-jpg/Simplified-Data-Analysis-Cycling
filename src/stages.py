@@ -183,6 +183,7 @@ def detect_protocol_schedule(
     start_offset_s: float = 0.0,
     refine_boundaries: bool = False,
     grade_lag_s: float = 0.0,
+    auto_grade_lag: bool = False,
 ) -> dict:
     """Build the stage schedule (and optionally detect one extended stage).
 
@@ -212,7 +213,11 @@ def detect_protocol_schedule(
         "detection_mode": f"fixed {stage_duration_s:g}-second protocol",
         "confidence": "N/A",
         "boundary_shifts_s": [],
+        "raw_boundary_shifts_s": [],
         "boundaries_refined": 0,
+        "grade_lag_s_used": float(grade_lag_s),
+        "grade_lag_auto": bool(auto_grade_lag),
+        "grade_lag_mad_s": np.nan,
         "score": np.nan,
         "second_score": np.nan,
         "fit_grade_smoothed": pd.Series(np.nan, index=elapsed.index, dtype=float),
@@ -255,17 +260,63 @@ def detect_protocol_schedule(
         result["confidence"] = "High"
         if refine_boundaries:
             t_rel = (elapsed_num - float(start_offset_s)).to_numpy(dtype=float)
-            bounds, flags = _refine_stage_boundaries(
-                t_rel, calibrated.to_numpy(dtype=float), grades, stage_duration_s, lag_s=grade_lag_s
+
+            # First locate the response in the recorded FIT grade channel without
+            # applying any delay correction. In automatic mode, the median offset
+            # of the successfully refined transitions is treated as the systematic
+            # recording delay for this file. Transition-to-transition deviations
+            # from that median are preserved.
+            raw_bounds, flags = _refine_stage_boundaries(
+                t_rel, calibrated.to_numpy(dtype=float), grades, stage_duration_s, lag_s=0.0
             )
+            raw_shifts = [
+                float(b - stage_duration_s * (i + 1))
+                for i, b in enumerate(raw_bounds)
+            ]
+            result["raw_boundary_shifts_s"] = raw_shifts
+
+            lag_used = float(grade_lag_s)
+            lag_mad = np.nan
+            if auto_grade_lag:
+                valid_shifts = np.asarray(
+                    [shift for shift, ok in zip(raw_shifts, flags) if ok and np.isfinite(shift)],
+                    dtype=float,
+                )
+                if valid_shifts.size >= 3:
+                    median_shift = float(np.median(valid_shifts))
+                    lag_mad = float(np.median(np.abs(valid_shifts - median_shift)))
+                    lag_used = float(np.clip(median_shift, 0.0, 15.0))
+                else:
+                    lag_used = 0.0
+
+            bounds = []
+            previous = 0.0
+            for i, (raw_b, ok) in enumerate(zip(raw_bounds, flags)):
+                nominal = stage_duration_s * (i + 1)
+                if ok:
+                    corrected = float(raw_b) - lag_used
+                else:
+                    corrected = float(nominal)
+                corrected = max(corrected, previous + 0.5 * stage_duration_s)
+                bounds.append(corrected)
+                previous = corrected
+
             edges = np.concatenate([[0.0], bounds])
             durations = list(np.diff(edges)) + [stage_duration_s]
             result["durations"] = [float(d) for d in durations]
-            result["boundary_shifts_s"] = [float(b - stage_duration_s * (i + 1)) for i, b in enumerate(bounds)]
+            result["boundary_shifts_s"] = [
+                float(b - stage_duration_s * (i + 1))
+                for i, b in enumerate(bounds)
+            ]
+            result["grade_lag_s_used"] = float(lag_used)
+            result["grade_lag_mad_s"] = float(lag_mad) if np.isfinite(lag_mad) else np.nan
             result["boundaries_refined"] = int(sum(flags))
             n_ok = int(sum(flags))
             if n_ok > 0:
-                result["detection_mode"] = "FIT-grade-aligned stage boundaries"
+                if auto_grade_lag:
+                    result["detection_mode"] = "FIT-grade-aligned stage boundaries (auto lag corrected)"
+                else:
+                    result["detection_mode"] = "FIT-grade-aligned stage boundaries"
             result["confidence"] = "High" if n_ok == len(flags) else ("Medium" if n_ok >= len(flags) // 2 else "Low")
         return result
 
@@ -325,6 +376,7 @@ def add_stage_columns(
     start_offset_s: float = 0.0,
     refine_boundaries: bool = False,
     grade_lag_s: float = 0.0,
+    auto_grade_lag: bool = False,
 ) -> pd.DataFrame:
     """Add laboratory protocol stages (default: 13 x 60 s, 0 -> 6 -> 0%).
 
@@ -351,6 +403,7 @@ def add_stage_columns(
         elapsed, raw_fit_grade, peak_grade_percent=peak_grade_percent, grade_step_percent=grade_step_percent,
         stage_duration_s=stage_duration_s, allow_extended_stage=allow_extended_stage,
         start_offset_s=start_offset_s, refine_boundaries=refine_boundaries, grade_lag_s=grade_lag_s,
+        auto_grade_lag=auto_grade_lag,
     )
 
     grades = protocol_grades(peak_grade_percent, grade_step_percent)
@@ -387,6 +440,9 @@ def add_stage_columns(
     shift_by_stage = pd.Series(shifts, index=range(1, len(shifts) + 1), dtype=float)
     out["stage_boundary_shift_s"] = pd.to_numeric(out["stage_number"], errors="coerce").map(shift_by_stage)
     out["protocol_boundaries_refined"] = int(detection["boundaries_refined"])
+    out["protocol_grade_lag_s_used"] = float(detection.get("grade_lag_s_used", grade_lag_s))
+    out["protocol_grade_lag_auto"] = bool(detection.get("grade_lag_auto", auto_grade_lag))
+    out["protocol_grade_lag_mad_s"] = float(detection["grade_lag_mad_s"]) if np.isfinite(detection.get("grade_lag_mad_s", np.nan)) else np.nan
     out["protocol_boundary_max_abs_shift_s"] = float(np.max(np.abs(detection["boundary_shifts_s"]))) if detection["boundary_shifts_s"] else 0.0
     out["protocol_peak_grade_percent"] = float(peak_grade_percent)
     out["protocol_grade_step_percent"] = float(grade_step_percent)
@@ -426,6 +482,7 @@ def add_grade_and_stage_columns(
     start_offset_s: float = 0.0,
     refine_boundaries: bool = False,
     grade_lag_s: float = 0.0,
+    auto_grade_lag: bool = False,
 ) -> pd.DataFrame:
     return add_stage_columns(
         df,
@@ -436,4 +493,5 @@ def add_grade_and_stage_columns(
         start_offset_s=start_offset_s,
         refine_boundaries=refine_boundaries,
         grade_lag_s=grade_lag_s,
+        auto_grade_lag=auto_grade_lag,
     )

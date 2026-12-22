@@ -74,6 +74,7 @@ def add_derived_variables(
     protocol_start_offset_s: float = 0.0,
     protocol_refine_boundaries: bool = False,
     protocol_grade_lag_s: float = 0.0,
+    protocol_auto_grade_lag: bool = False,
 ) -> pd.DataFrame:
     """Add cycling mechanical variables to FIT record data.
 
@@ -180,6 +181,7 @@ def add_derived_variables(
         start_offset_s=protocol_start_offset_s,
         refine_boundaries=protocol_refine_boundaries,
         grade_lag_s=protocol_grade_lag_s,
+        auto_grade_lag=protocol_auto_grade_lag,
     )
 
     # Once protocol phase/grade are known, rematch the drivetrain as a sequence
