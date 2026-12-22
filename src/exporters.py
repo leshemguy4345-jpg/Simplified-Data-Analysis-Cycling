@@ -206,7 +206,12 @@ def _write_grade_change_helper(
     domain: tuple[float, float] | None,
     condition_column: str | None = None,
 ) -> tuple[int, float] | None:
-    """Write hidden Y values used to draw grade-change error-bar rules."""
+    """Write hidden Y values used to draw grade-change error-bar rules.
+
+    The helper points sit just above the primary-axis minimum. A positive-only
+    error bar rises almost to the axis maximum, which gives us a vertical rule
+    while leaving the helper point near the bottom for its time label.
+    """
     if domain is None:
         return None
     mask = _grade_change_mask(data, condition_column)
@@ -216,17 +221,89 @@ def _write_grade_change_helper(
     low, high = map(float, domain)
     if not np.isfinite(low) or not np.isfinite(high) or high <= low:
         return None
-    midpoint = (low + high) / 2.0
-    half_span = (high - low) / 2.0
+    span = high - low
+    marker_y = low + 0.015 * span
+    positive_span = high - marker_y
 
     worksheet.write(0, column_idx, "__Grade change marker")
     for excel_row, is_change in enumerate(mask, start=1):
         if is_change:
-            worksheet.write_number(excel_row, column_idx, midpoint)
+            worksheet.write_number(excel_row, column_idx, marker_y)
         else:
             worksheet.write_blank(excel_row, column_idx, None)
     worksheet.set_column(column_idx, column_idx, None, None, {"hidden": True})
-    return column_idx, half_span
+    return column_idx, positive_span
+
+
+def _grade_change_time_labels(
+    data: pd.DataFrame,
+    *,
+    first_row: int,
+    last_row: int,
+    condition_column: str | None = None,
+    crank_map: Mapping[str, float] | None = None,
+    combine_conditions: bool = False,
+) -> list[dict | None]:
+    """Return custom Excel data labels for grade-change helper points.
+
+    ``first_row``/``last_row`` use the same one-based worksheet data rows as
+    the chart series. Labels are the actual elapsed time at the first sample of
+    the new stage. On the combined crank sheet, all crank-specific times are
+    stacked into one label at the shared stage boundary.
+    """
+    if data.empty or "Stage" not in data.columns or "Time (s)" not in data.columns:
+        return [None] * max(0, last_row - first_row + 1)
+
+    start = max(0, int(first_row) - 1)
+    stop = min(len(data), int(last_row))
+    subset = data.iloc[start:stop].copy()
+    if subset.empty:
+        return []
+
+    whole_mask = _grade_change_mask(data, condition_column)
+    local_mask = whole_mask[start:stop]
+    labels: list[dict | None] = [None] * len(subset)
+    crank_lookup = {str(k): float(v) for k, v in (crank_map or {}).items()}
+
+    for local_idx, is_change in enumerate(local_mask):
+        if not bool(is_change):
+            continue
+        row = subset.iloc[local_idx]
+        stage_value = pd.to_numeric(pd.Series([row.get("Stage")]), errors="coerce").iloc[0]
+        if pd.isna(stage_value):
+            continue
+
+        label_text: str | None = None
+        if combine_conditions and condition_column and condition_column in data.columns:
+            lines: list[str] = []
+            stage_num = float(stage_value)
+            for condition in pd.unique(data[condition_column].dropna()):
+                cond = str(condition)
+                cond_rows = data.loc[
+                    data[condition_column].astype(str).eq(cond)
+                    & pd.to_numeric(data["Stage"], errors="coerce").eq(stage_num)
+                ]
+                if cond_rows.empty:
+                    continue
+                time_value = pd.to_numeric(cond_rows["Time (s)"], errors="coerce").dropna()
+                if time_value.empty:
+                    continue
+                prefix = f"{crank_lookup[cond]:g} mm" if cond in crank_lookup else cond
+                lines.append(f"{prefix}: {float(time_value.iloc[0]):.1f} s")
+            if lines:
+                label_text = "\n".join(lines)
+        else:
+            time_value = pd.to_numeric(pd.Series([row.get("Time (s)")]), errors="coerce").iloc[0]
+            if pd.notna(time_value):
+                label_text = f"{float(time_value):.1f} s"
+
+        if label_text:
+            labels[local_idx] = {
+                "value": label_text,
+                "position": "below",
+                "font": {"size": 7, "color": "#666666"},
+            }
+    return labels
 
 
 def _add_grade_change_series(
@@ -237,22 +314,17 @@ def _add_grade_change_series(
     last_row: int,
     category_idx: int,
     marker_column_idx: int,
-    half_span: float,
+    positive_span: float,
+    time_labels: list[dict | None] | None = None,
 ) -> int:
-    """Add vertical grade-change rules to an Excel line chart.
-
-    A hidden helper series is plotted at the midpoint of the primary Y axis.
-    Fixed Y-error bars extend from the axis minimum to maximum, producing true
-    chart-bound vertical rules that stay aligned when the chart is resized.
-    Returns the zero-based series index so it can be removed from the legend.
-    """
+    """Add vertical grade-change rules and bottom time labels to an Excel chart."""
     # XlsxWriter serializes primary-axis series before secondary-axis series,
     # regardless of the order in which they were added. Legend entry indexes
     # follow that serialized order. Since the grade-change helper is a primary
     # axis series, its legend index is the number of existing primary-axis
     # series, not simply len(chart.series).
     marker_series_index = sum(1 for series in chart.series if not series.get("y2_axis"))
-    chart.add_series({
+    options = {
         "name": "Grade change",
         "categories": [data_sheet_name, first_row, category_idx, last_row, category_idx],
         "values": [data_sheet_name, first_row, marker_column_idx, last_row, marker_column_idx],
@@ -260,11 +332,19 @@ def _add_grade_change_series(
         "marker": {"type": "none"},
         "y_error_bars": {
             "type": "fixed",
-            "value": float(half_span),
+            "value": float(positive_span),
+            "direction": "plus",
             "end_style": 0,
             "line": {"color": "#777777", "width": 1.0},
         },
-    })
+    }
+    if time_labels and any(label is not None for label in time_labels):
+        options["data_labels"] = {
+            "custom": time_labels,
+            "position": "below",
+            "font": {"size": 7, "color": "#666666"},
+        }
+    chart.add_series(options)
     return marker_series_index
 
 
@@ -531,6 +611,23 @@ def _write_highlighted_raw_table(
         worksheet.set_column(start_col + j, start_col + j, width)
 
 
+def _single_crank_title_suffix(source_data: pd.DataFrame | Mapping[str, pd.DataFrame] | None) -> str:
+    """Return one crank-length suffix when the source represents one crank."""
+    frames: list[pd.DataFrame] = []
+    if isinstance(source_data, pd.DataFrame):
+        frames = [source_data]
+    elif isinstance(source_data, Mapping):
+        frames = [frame for frame in source_data.values() if isinstance(frame, pd.DataFrame)]
+    values: list[float] = []
+    for frame in frames:
+        if "crank_length_mm" not in frame.columns:
+            continue
+        nums = pd.to_numeric(frame["crank_length_mm"], errors="coerce").dropna().unique()
+        values.extend(float(v) for v in nums if np.isfinite(v))
+    unique = sorted(set(values))
+    return f" {unique[0]:g} mm" if len(unique) == 1 else ""
+
+
 def graph_excel_bytes(
     data: pd.DataFrame,
     variable_labels: list[str],
@@ -602,7 +699,7 @@ def graph_excel_bytes(
     charts_ws.write("A3", f"X axis: {x_column}")
     charts_ws.write(
         "A4",
-        "Charts mirror the website: solid line = left axis; dashed line = right axis; vertical gray rules = grade changes; Y-axis limits use the same padded visible-data rule.",
+        "Charts mirror the website: solid line = left axis; dashed line = right axis; vertical gray rules = grade changes; time labels below the rules are the actual elapsed grade-change times; Y-axis limits use the same padded visible-data rule.",
         note_fmt,
     )
 
@@ -686,10 +783,15 @@ def graph_excel_bytes(
                 condition_column=condition_column,
             )
             if marker_helper is not None:
-                marker_col, half_span = marker_helper
+                marker_col, positive_span = marker_helper
+                time_labels = _grade_change_time_labels(
+                    export_data, first_row=marker_first, last_row=marker_last,
+                    condition_column=condition_column,
+                )
                 marker_legend_indices.append(_add_grade_change_series(
                     chart, data_sheet_name="Graph Data", first_row=marker_first, last_row=marker_last,
-                    category_idx=category_idx, marker_column_idx=marker_col, half_span=half_span,
+                    category_idx=category_idx, marker_column_idx=marker_col,
+                    positive_span=positive_span, time_labels=time_labels,
                 ))
                 next_helper_col += 1
 
@@ -712,7 +814,8 @@ def graph_excel_bytes(
                 "name_font": {"color": "#333333", "bold": True},
             })
 
-        chart_title = left_var if not right_var else f"{left_var} + {right_var}"
+        pair_title = left_var if not right_var else f"{left_var} + {right_var}"
+        chart_title = f"{pair_title}{_single_crank_title_suffix(source_data)}"
         chart.set_title({"name": chart_title})
         legend_options = {"position": "bottom"}
         if marker_legend_indices:
@@ -910,7 +1013,7 @@ def comparison_crank_excel_bytes(
     comparison_ws.write("A1", title, info_fmt)
     comparison_ws.write("A2", "Comparison across crank lengths")
     comparison_ws.write("A3", f"X axis: {x_column}")
-    comparison_ws.write("A4", "Each chart overlays all crank-length conditions for one variable. Vertical gray rules mark grade changes.", note_fmt)
+    comparison_ws.write("A4", "Each chart overlays all crank-length conditions for one variable. Vertical gray rules mark grade changes; labels below them show the actual elapsed change times for each crank.", note_fmt)
 
     next_helper_col = len(columns)
     comparison_marker_source = next(_series_rows(export_data, condition_column), None)
@@ -942,13 +1045,20 @@ def comparison_crank_excel_bytes(
                 condition_column=condition_column,
             )
             if marker_helper is not None:
-                marker_col, half_span = marker_helper
+                marker_col, positive_span = marker_helper
+                time_labels = _grade_change_time_labels(
+                    export_data, first_row=marker_first, last_row=marker_last,
+                    condition_column=condition_column, crank_map=crank_map, combine_conditions=True,
+                )
                 marker_legend_indices.append(_add_grade_change_series(
                     chart, data_sheet_name=data_ws.name, first_row=marker_first, last_row=marker_last,
-                    category_idx=category_idx, marker_column_idx=marker_col, half_span=half_span,
+                    category_idx=category_idx, marker_column_idx=marker_col,
+                    positive_span=positive_span, time_labels=time_labels,
                 ))
                 next_helper_col += 1
-        style_chart(chart, variable, marker_legend_indices)
+        combined_cranks = " / ".join(f"{crank_map[c]:g}" for c in conditions if c in crank_map)
+        combined_suffix = f" {combined_cranks} mm" if combined_cranks else ""
+        style_chart(chart, f"{variable}{combined_suffix}", marker_legend_indices)
         row = 7 + (chart_idx // 2) * 23
         col = 0 if chart_idx % 2 == 0 else 13
         comparison_ws.insert_chart(row, col, chart)
@@ -970,7 +1080,7 @@ def comparison_crank_excel_bytes(
         ws.write("A1", f"Crank length: {crank_text}", info_fmt)
         ws.write("A2", f"Condition: {condition}")
         ws.write("A3", f"X axis: {x_column}")
-        ws.write("A4", "Solid line = left axis; dashed line = right axis; vertical gray rules = grade changes.", note_fmt)
+        ws.write("A4", "Solid line = left axis; dashed line = right axis; vertical gray rules = grade changes; labels below them show actual elapsed change times.", note_fmt)
         if raw_data_by_condition and condition in raw_data_by_condition:
             _write_highlighted_raw_table(
                 workbook, ws, raw_data_by_condition[condition],
@@ -1006,10 +1116,14 @@ def comparison_crank_excel_bytes(
                 condition_column=condition_column,
             )
             if marker_helper is not None:
-                marker_col, half_span = marker_helper
+                marker_col, positive_span = marker_helper
+                time_labels = _grade_change_time_labels(
+                    export_data, first_row=first, last_row=last, condition_column=condition_column,
+                )
                 marker_legend_indices.append(_add_grade_change_series(
                     chart, data_sheet_name=data_ws.name, first_row=first, last_row=last,
-                    category_idx=category_idx, marker_column_idx=marker_col, half_span=half_span,
+                    category_idx=category_idx, marker_column_idx=marker_col,
+                    positive_span=positive_span, time_labels=time_labels,
                 ))
                 next_helper_col += 1
             pair_title = left_var if not right_var else f"{left_var} + {right_var}"
