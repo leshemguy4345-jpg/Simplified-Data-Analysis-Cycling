@@ -215,3 +215,16 @@ Default protocol pre-roll is 0.0 s. Default cassette is the editable straight bl
 - Added vertical gray grade-change rules to native Excel charts (single-file and multi-crank exports). The rules are chart-bound and remain aligned when resized.
 
 - Added optional automatic per-file FIT grade-channel lag correction for stage boundaries. It estimates the median detected response delay, preserves relative early/late transitions, and can be disabled to restore the previous boundary behavior.
+
+## Sad-window and Excel audit update
+- Tightened Sad gear decisions into two explicit cases:
+  - isolated shift: search up to 7 s before the shift and select the cadence-extreme 3 s mean window;
+  - shift cluster: if a follow-up shift occurs strictly less than 7 s after the first shift, search the 3 s before the first shift and select the cadence-extreme 1 s interval.
+- Cluster windows are anchored to the first shift and are not extended by later shifts.
+- Increasing grade uses lowest cadence; decreasing grade uses highest cadence.
+- Sad event exports now identify the Sad window type and duration.
+- Added an Analysis Notes worksheet to Excel exports documenting Happy/Sad definitions, trigger cadence, calculated and matched gear ratios, shift handling, grade detection, grade timing and FIT/trainer delay correction, mechanical calculations, highlighting, and interpretation cautions.
+- Analysis Notes include per-file metadata when available, including crank length, wheel circumference, drivetrain setup, grade-delay correction, transition MAD, and refined-boundary count.
+- Multi-crank comparison chart legends now use crank length only.
+- Individual crank chart titles now include crank length.
+- Each individual crank worksheet now includes, to the right of the charts, a highlighted raw-data audit table with time, grade, cadence, crank torque, matched gear ratio, and Sad/trigger/Happy flags.

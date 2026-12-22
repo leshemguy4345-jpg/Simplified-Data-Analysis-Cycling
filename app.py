@@ -614,6 +614,7 @@ def folded_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
             x_column="Grade (%)",
             condition_column="Series",
             graph_pairs=[(label, None)],
+            source_data=df,
         )
         c2.download_button(
             "Download folded Excel with chart",
@@ -632,10 +633,10 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     st.subheader("Cadence-selected sad gear vs 5-second happy gear")
     st.caption(
         "Happy gear = the final 5.0 s immediately before each scheduled stage boundary, representing steady state. "
-        "Sad gear = the cadence-extreme 3.0 s interval found within up to 7.0 s before the first shift of a decision cluster: "
-        "lowest cadence while grade increases, highest cadence while grade decreases. "
-        "Inside that 3.0 s Sad window, trigger cadence is the most extreme 1.0 s cadence. "
-        "Each gear-search cluster is anchored to its first shift and lasts 5.0 s. Follow-up shifts inside that fixed 5.0 s window are grouped. The 7 s lookback never crosses a previous shift."
+        "Sad gear has two cases. For an isolated shift, search up to 7.0 s before the shift and select the 3.0 s interval with the most extreme mean cadence: "
+        "lowest while grade increases, highest while grade decreases. If another shift follows less than 7.0 s after the first, treat it as one shift cluster: "
+        "search the 3.0 s before the first shift and select the most extreme 1.0 s cadence interval. The lookback never crosses a previous shift or the current stage start. "
+        "Happy gear remains the final 5.0 s before each scheduled stage boundary."
     )
 
     scope_map = {
@@ -684,6 +685,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         tables_excel_bytes(
             {"Summary": summary, "Sad gear events": sad, "Happy gear events": happy},
             title=f"Sad vs Happy gear - {selected_label}",
+            source_data=df,
         ),
         f"sad_happy_tables_{slug}.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -702,7 +704,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
         all_phase_tables[f"{short} Happy events"] = phase_happy
     d3.download_button(
         "Download all 3 sections Excel",
-        tables_excel_bytes(all_phase_tables, title="Sad vs Happy gear - all grade sections"),
+        tables_excel_bytes(all_phase_tables, title="Sad vs Happy gear - all grade sections", source_data=df),
         "sad_happy_all_grade_sections.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         key=f"{key_prefix}_sad_happy_all_sections_xlsx",
@@ -711,7 +713,7 @@ def gear_window_section(df: pd.DataFrame, key_prefix: str = "single") -> None:
     c1, c2 = st.columns(2)
     with c1:
         with st.expander(f"Sad gear shift windows ({len(sad)})", expanded=False):
-            st.caption("Each row is the selected cadence-extreme 3 s interval found within up to 7 s before the first shift of a cluster. Increasing grade uses the lowest 3 s mean cadence; decreasing grade uses the highest. Trigger cadence is the most extreme 1 s interval inside that selected 3 s window. Follow-up shifts within 5 s are grouped, and the lookback does not cross a previous shift.")
+            st.caption("Isolated shift: the selected Sad interval is the lowest 3 s mean cadence during increasing grade, or highest 3 s mean cadence during decreasing grade, found within up to 7 s before the shift. Shift cluster: if another shift follows <7 s after the first, search only the 3 s before the first shift and select the most extreme 1 s cadence interval. The event table identifies the window type and duration explicitly.")
             st.dataframe(sad, hide_index=True, width="stretch")
             if not sad.empty:
                 st.download_button(
@@ -901,6 +903,7 @@ def _single_graph_export_controls(
         title=f"Cycling FIT Lab Simple - {scope}",
         x_column=x_axis,
         graph_pairs=graph_pairs,
+        source_data=df,
     )
     c2.download_button(
         "Download Excel with charts",
@@ -910,6 +913,28 @@ def _single_graph_export_controls(
         key=f"{key_prefix}_graph_xlsx",
         disabled=invalid_pair,
     )
+
+
+def _comparison_raw_export_tables(
+    analyses: dict[str, pd.DataFrame],
+    alignment: str,
+    x_range: tuple[float, float] | None,
+) -> dict[str, pd.DataFrame]:
+    """Raw audit tables matching the selected comparison export range."""
+    result: dict[str, pd.DataFrame] = {}
+    stage_aligned = str(alignment).startswith("Stage")
+    for condition, df in analyses.items():
+        work = add_stage_progress(df) if stage_aligned else df.copy()
+        if x_range is not None:
+            xcol = "stage_position" if stage_aligned else "elapsed_time_s"
+            x = pd.to_numeric(work.get(xcol), errors="coerce")
+            lo, hi = sorted((float(x_range[0]), float(x_range[1])))
+            keep_index = work.index[x.between(lo, hi, inclusive="both")]
+            selected = df.loc[df.index.intersection(keep_index)].copy()
+        else:
+            selected = df.copy()
+        result[str(condition)] = raw_export(selected).reset_index(drop=True)
+    return result
 
 
 def _comparison_graph_export_controls(
@@ -958,6 +983,7 @@ def _comparison_graph_export_controls(
         key=f"{key_prefix}_graph_csv",
         disabled=invalid_pair,
     )
+    raw_tables = _comparison_raw_export_tables(analyses, alignment, x_range)
     excel = comparison_crank_excel_bytes(
         export,
         labels,
@@ -966,6 +992,8 @@ def _comparison_graph_export_controls(
         condition_column="Condition",
         graph_pairs=graph_pairs,
         condition_cranks=condition_cranks,
+        raw_data_by_condition=raw_tables,
+        source_data=analyses,
     )
     c2.download_button(
         "Download Excel with charts",
@@ -1035,7 +1063,7 @@ def single_mode() -> None:
         )
         c2.download_button(
             "Download highlighted raw data Excel",
-            raw_data_excel_bytes(export),
+            raw_data_excel_bytes(export, source_data=df),
             "cycling_fit_simple_analysis_highlighted.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
@@ -1350,6 +1378,7 @@ def compare_folded(analyses: dict[str, pd.DataFrame]) -> None:
             x_column="Grade (%)",
             condition_column="Series",
             graph_pairs=[(label, None)],
+            source_data=analyses,
         )
         c2.download_button(
             "Download folded Excel with chart",
@@ -1447,7 +1476,7 @@ def compare_mode() -> None:
             if not right_stats.empty:
                 st.dataframe(right_stats, hide_index=True, width="stretch")
     with tabs[1]:
-        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad = the cadence-extreme 3 s interval found within up to 7 s before the first shift of a 5 s cluster: lowest cadence before an Easier shift during increasing grade, highest cadence before a Harder shift during decreasing grade. Trigger cadence is the most extreme 1 s interval inside the selected Sad window. The lookback does not cross a previous shift.")
+        st.caption("Happy = final 5 s before each scheduled 60-second stage boundary. Sad isolated shift = the most extreme 3 s mean cadence found within up to 7 s before the shift. Sad shift cluster = if another shift follows <7 s after the first, search the 3 s before that first shift and select the most extreme 1 s cadence interval. Increasing grade uses low cadence; decreasing grade uses high cadence. The lookback does not cross a previous shift or stage start.")
         scopes = [
             ("Increasing grade", "Increasing", "increasing"),
             ("Decreasing grade", "Decreasing", "decreasing"),
@@ -1481,7 +1510,11 @@ def compare_mode() -> None:
                     )
                 d2.download_button(
                     "Download all multi-file Sad/Happy tables Excel",
-                    tables_excel_bytes({"Summary": bh, "Sad gear events": sad_events, "Happy gear events": happy_events}, title=f"Multi-file Sad vs Happy - {label}"),
+                    tables_excel_bytes(
+                        {"Summary": bh, "Sad gear events": sad_events, "Happy gear events": happy_events},
+                        title=f"Multi-file Sad vs Happy - {label}",
+                        source_data=analyses,
+                    ),
                     f"multi_file_sad_happy_tables_{slug}.xlsx",
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     key=f"multi_sad_happy_{slug}_xlsx",
@@ -1502,7 +1535,7 @@ def compare_mode() -> None:
 
 
 st.title("Cycling FIT Lab Simple")
-st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, cadence-selected Sad gear windows with 1-second trigger cadence, and 5-second Happy gear windows.")
+st.caption("Core cycling biomechanics, drivetrain ratios, folded grade comparison, cadence-selected isolated/cluster Sad gear windows, and 5-second Happy gear windows.")
 st.info("FIT files can contain GPS/location and timestamps. This simplified app displays and exports only the selected cycling-analysis fields, not GPS coordinates.")
 mode = st.radio("Analysis mode", ["Single FIT file", "Compare 2-3 FIT files"], horizontal=True)
 if mode == "Single FIT file":
