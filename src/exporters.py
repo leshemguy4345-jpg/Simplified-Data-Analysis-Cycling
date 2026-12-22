@@ -300,6 +300,232 @@ def _set_website_axis(chart, *, axis: str, label: str, domain: tuple[float, floa
         chart.set_y2_axis(cfg)
 
 
+
+def _first_context_value(df: pd.DataFrame, column: str):
+    if column not in df.columns or df.empty:
+        return None
+    values = df[column].dropna()
+    if values.empty:
+        return None
+    return values.iloc[0]
+
+
+def _analysis_note_rows(
+    context: pd.DataFrame | Mapping[str, pd.DataFrame] | None = None,
+) -> tuple[list[tuple[str, str]], list[dict[str, object]]]:
+    """Return methodology notes and per-file analysis metadata for Excel exports."""
+    notes = [
+        (
+            "Protocol",
+            "Laboratory protocol is 13 x 60-second stages with grade sequence 0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0 percent unless the app settings indicate otherwise.",
+        ),
+        (
+            "Happy gear",
+            "Happy gear is the final 5 seconds immediately before each scheduled 60-second stage boundary on the nominal protocol clock. It represents the settled pre-transition state and intentionally does not move with FIT-refined grade timing.",
+        ),
+        (
+            "Sad gear - isolated shift",
+            "For an isolated qualifying shift, the app searches up to 7 seconds before the shift, without crossing the current stage start or a previous shift. Increasing grade uses the contiguous 3 seconds with the lowest mean cadence; decreasing grade uses the contiguous 3 seconds with the highest mean cadence. All Sad variables are averaged over that selected 3-second interval.",
+        ),
+        (
+            "Sad gear - shift cluster",
+            "If another shift follows strictly less than 7 seconds after the first shift, the shifts are treated as one gear-search decision anchored to the first shift. The app searches the 3 seconds before that first shift and selects the most extreme contiguous 1-second cadence interval: lowest during increasing grade, highest during decreasing grade. All Sad variables for that clustered decision are averaged over the selected 1-second interval.",
+        ),
+        (
+            "Trigger cadence",
+            "Trigger cadence is the most extreme contiguous 1-second cadence inside the selected Sad interval. For a clustered decision, the Sad interval itself is already 1 second, so Sad cadence and trigger cadence refer to the same interval.",
+        ),
+        (
+            "Calculated gear ratio",
+            "Calculated gear ratio is derived from wheel speed and cadence: gear ratio = 60 x speed_m_per_s / (wheel_circumference_m x cadence_rpm). It is undefined when cadence is zero or invalid.",
+        ),
+        (
+            "Matched gear ratio",
+            "Matched gear ratio maps the calculated ratio to a physically available chainring/cassette ratio. The inference is stateful: it prefers staying on the current front ring, allows normal rear-cog shifts, prevents implausible front-ring jumps, and constrains front-ring progression to smaller rings as grade rises and larger rings as grade falls. It is an inferred drivetrain state, not a direct measurement of chainring/cog position.",
+        ),
+        (
+            "Gear shifts",
+            "Shift labels are based on stable inferred gear states and local matched-gear labels. Rapid follow-up shifts are retained in raw shift history but can be grouped into one Sad decision according to the <7-second cluster rule.",
+        ),
+        (
+            "Grade identification",
+            "The FIT grade channel is smoothed and calibrated to the known protocol range. Near each expected 60-second boundary, the app fits the recorded grade response to locate the transition. Protocol stage grades remain the known laboratory targets rather than the raw FIT grade values.",
+        ),
+        (
+            "Grade timing and trainer/FIT delay",
+            "When automatic grade-delay correction is enabled, the app estimates the systematic timing offset of FIT-grade responses across the file using the median detected boundary offset, then subtracts that delay from detected transitions while preserving relative early/late transitions. When disabled, the manually entered grade-channel delay is used. Vertical grade-change rules use the corrected/refined stage boundaries.",
+        ),
+        (
+            "Crank torque and angular velocity",
+            "Crank angular velocity = 2*pi*(cadence/60). Crank torque = power / crank angular velocity. Samples with zero or invalid cadence remain undefined for division-based mechanical variables.",
+        ),
+        (
+            "Raw-data highlighting",
+            "Happy samples are green, Sad samples are light red, and the 1-second trigger cadence is darker red. Sad/trigger highlighting takes precedence visually if classifications overlap; the Boolean audit columns remain available.",
+        ),
+        (
+            "Interpretation note",
+            "Cadence is used to select Sad windows, so Sad-versus-Happy cadence differences are partly selection-driven by design. Other biomechanical variables measured in those cadence-defined windows should be interpreted as values associated with the selected cadence state.",
+        ),
+    ]
+
+    if context is None:
+        return notes, []
+    if isinstance(context, pd.DataFrame):
+        frames = {"Ride": context}
+    else:
+        frames = {str(k): v for k, v in context.items() if isinstance(v, pd.DataFrame)}
+
+    meta_rows: list[dict[str, object]] = []
+    for condition, df in frames.items():
+        if df.empty:
+            continue
+        row: dict[str, object] = {"Condition": condition}
+        mappings = [
+            ("Crank length (mm)", "crank_length_mm"),
+            ("Wheel circumference (mm)", "wheel_circumference_mm"),
+            ("Chainrings", "chainring_teeth_config"),
+            ("Cassette", "cassette_teeth_config"),
+            ("Grade source", "grade_source"),
+            ("Grade delay used (s)", "protocol_grade_lag_s_used"),
+            ("Automatic grade delay", "protocol_grade_lag_auto"),
+            ("Grade transition MAD (s)", "protocol_grade_lag_mad_s"),
+            ("Refined grade boundaries", "protocol_boundaries_refined"),
+        ]
+        for label, column in mappings:
+            row[label] = _first_context_value(df, column)
+        meta_rows.append(row)
+    return notes, meta_rows
+
+
+def _add_analysis_notes_sheet(
+    workbook,
+    context: pd.DataFrame | Mapping[str, pd.DataFrame] | None = None,
+    *,
+    used_names: set[str] | None = None,
+) -> None:
+    """Add a readable methodology sheet without changing the workbook's first sheet."""
+    if used_names is None:
+        name = "Analysis Notes"
+    else:
+        name = _safe_excel_sheet_name("Analysis Notes", used_names)
+    ws = workbook.add_worksheet(name)
+    title_fmt = workbook.add_format({"bold": True, "font_size": 16, "font_color": "#1F4E78"})
+    section_fmt = workbook.add_format({"bold": True, "font_color": "white", "bg_color": "#1F4E78", "border": 1})
+    topic_fmt = workbook.add_format({"bold": True, "bg_color": "#D9EAF7", "border": 1, "valign": "top"})
+    text_fmt = workbook.add_format({"text_wrap": True, "valign": "top", "border": 1})
+    value_fmt = workbook.add_format({"valign": "top", "border": 1})
+
+    notes, metadata = _analysis_note_rows(context)
+    ws.write("A1", "Cycling FIT Lab Simple - Analysis Notes", title_fmt)
+    ws.write("A3", "Method", section_fmt)
+    ws.write("B3", "Definition / implementation", section_fmt)
+    row = 3
+    for topic, explanation in notes:
+        ws.write(row, 0, topic, topic_fmt)
+        ws.write(row, 1, explanation, text_fmt)
+        row += 1
+
+    if metadata:
+        row += 1
+        headers = list(metadata[0].keys())
+        ws.write(row, 0, "Per-file analysis settings", title_fmt)
+        row += 1
+        for col, header in enumerate(headers):
+            ws.write(row, col, header, section_fmt)
+        row += 1
+        for item in metadata:
+            for col, header in enumerate(headers):
+                clean = _excel_safe(item.get(header))
+                if isinstance(clean, float):
+                    ws.write_number(row, col, clean, value_fmt)
+                elif isinstance(clean, int) and not isinstance(clean, bool):
+                    ws.write_number(row, col, clean, value_fmt)
+                elif isinstance(clean, bool):
+                    ws.write_boolean(row, col, clean, value_fmt)
+                elif clean is None:
+                    ws.write_blank(row, col, None, value_fmt)
+                else:
+                    ws.write(row, col, clean, value_fmt)
+            row += 1
+
+    ws.set_column(0, 0, 28)
+    ws.set_column(1, 1, 110)
+    if metadata:
+        ws.set_column(2, max(2, len(metadata[0]) - 1), 22)
+    ws.freeze_panes(3, 0)
+
+
+def _write_highlighted_raw_table(
+    workbook,
+    worksheet,
+    raw: pd.DataFrame,
+    *,
+    start_row: int,
+    start_col: int,
+    title: str,
+) -> None:
+    """Write the compact audit table requested beside each crank's charts."""
+    title_fmt = workbook.add_format({"bold": True, "font_size": 13, "font_color": "#1F4E78"})
+    header_fmt = workbook.add_format({"bold": True, "font_color": "white", "bg_color": "#1F4E78", "border": 1, "align": "center"})
+    normal_num = workbook.add_format({"num_format": "0.000", "border": 1})
+    normal_text = workbook.add_format({"border": 1})
+    happy_num = workbook.add_format({"bg_color": "#D9EAD3", "num_format": "0.000", "border": 1})
+    happy_text = workbook.add_format({"bg_color": "#D9EAD3", "border": 1})
+    sad_num = workbook.add_format({"bg_color": "#F4CCCC", "num_format": "0.000", "border": 1})
+    sad_text = workbook.add_format({"bg_color": "#F4CCCC", "border": 1})
+    trigger_num = workbook.add_format({"bg_color": "#EA9999", "num_format": "0.000", "border": 1})
+    trigger_text = workbook.add_format({"bg_color": "#EA9999", "border": 1})
+
+    requested = [
+        ("elapsed_time_s", "Time (s)"),
+        ("stage_grade_percent", "Grade (%)"),
+        ("cadence", "Cadence (rpm)"),
+        ("crank_torque_Nm", "Crank torque (N*m)"),
+        ("matched_gear_ratio", "Matched gear ratio"),
+        ("Sad gear window", "Sad gear"),
+        ("Sad trigger cadence", "Trigger"),
+        ("Happy gear window", "Happy gear"),
+        ("Gear window classification", "Classification"),
+    ]
+    cols = [(source, label) for source, label in requested if source in raw.columns]
+    worksheet.write(start_row, start_col, title, title_fmt)
+    header_row = start_row + 1
+    for j, (_source, label) in enumerate(cols):
+        worksheet.write(header_row, start_col + j, label, header_fmt)
+
+    for i, (_, record) in enumerate(raw.iterrows(), start=header_row + 1):
+        sad = bool(record.get("Sad gear window", False))
+        trigger = bool(record.get("Sad trigger cadence", False))
+        happy = bool(record.get("Happy gear window", False))
+        if trigger:
+            num_fmt, text_fmt = trigger_num, trigger_text
+        elif sad:
+            num_fmt, text_fmt = sad_num, sad_text
+        elif happy:
+            num_fmt, text_fmt = happy_num, happy_text
+        else:
+            num_fmt, text_fmt = normal_num, normal_text
+        for j, (source, _label) in enumerate(cols):
+            clean = _excel_safe(record.get(source))
+            if isinstance(clean, float):
+                worksheet.write_number(i, start_col + j, clean, num_fmt)
+            elif isinstance(clean, int) and not isinstance(clean, bool):
+                worksheet.write_number(i, start_col + j, clean, num_fmt)
+            elif isinstance(clean, bool):
+                worksheet.write_boolean(i, start_col + j, clean, text_fmt)
+            elif clean is None:
+                worksheet.write_blank(i, start_col + j, None, text_fmt)
+            else:
+                worksheet.write(i, start_col + j, clean, text_fmt)
+
+    for j, (_source, label) in enumerate(cols):
+        width = 13
+        if label in {"Crank torque (N*m)", "Matched gear ratio", "Classification"}:
+            width = 19
+        worksheet.set_column(start_col + j, start_col + j, width)
+
+
 def graph_excel_bytes(
     data: pd.DataFrame,
     variable_labels: list[str],
@@ -308,6 +534,7 @@ def graph_excel_bytes(
     x_column: str,
     condition_column: str | None = None,
     graph_pairs: list[tuple[str, str | None]] | None = None,
+    source_data: pd.DataFrame | Mapping[str, pd.DataFrame] | None = None,
 ) -> bytes:
     """Create a workbook with website-style dual-axis Excel charts.
 
@@ -491,6 +718,7 @@ def graph_excel_bytes(
         chart.set_size({"width": 900, "height": 460})
         charts_ws.insert_chart(7 + len(pairs) + chart_idx * 24, 0, chart)
 
+    _add_analysis_notes_sheet(workbook, source_data)
     workbook.close()
     return output.getvalue()
 
@@ -520,6 +748,8 @@ def comparison_crank_excel_bytes(
     condition_column: str = "Condition",
     graph_pairs: list[tuple[str, str | None]] | None = None,
     condition_cranks: Mapping[str, float] | None = None,
+    raw_data_by_condition: Mapping[str, pd.DataFrame] | None = None,
+    source_data: Mapping[str, pd.DataFrame] | None = None,
 ) -> bytes:
     """Create a comparison workbook with one sheet per crank length.
 
@@ -686,8 +916,13 @@ def comparison_crank_excel_bytes(
         for condition, first, last in _series_rows(export_data, condition_column):
             if condition is None:
                 continue
+            series_name = (
+                f"{crank_map[str(condition)]:g} mm"
+                if str(condition) in crank_map
+                else str(condition)
+            )
             chart.add_series({
-                "name": str(condition),
+                "name": series_name,
                 "categories": [data_ws.name, first, category_idx, last, category_idx],
                 "values": [data_ws.name, first, var_idx, last, var_idx],
                 "line": {"color": color_by_condition[str(condition)], "width": 2.0},
@@ -731,6 +966,12 @@ def comparison_crank_excel_bytes(
         ws.write("A2", f"Condition: {condition}")
         ws.write("A3", f"X axis: {x_column}")
         ws.write("A4", "Solid line = left axis; dashed line = right axis; vertical gray rules = grade changes.", note_fmt)
+        if raw_data_by_condition and condition in raw_data_by_condition:
+            _write_highlighted_raw_table(
+                workbook, ws, raw_data_by_condition[condition],
+                start_row=0, start_col=15,
+                title=f"{crank_text} raw data with Sad / Happy windows",
+            )
 
         for chart_idx, (left_var, right_var) in enumerate(pairs):
             chart = workbook.add_chart({"type": "line"})
@@ -766,15 +1007,22 @@ def comparison_crank_excel_bytes(
                     category_idx=category_idx, marker_column_idx=marker_col, half_span=half_span,
                 ))
                 next_helper_col += 1
-            chart_title = left_var if not right_var else f"{left_var} + {right_var}"
+            pair_title = left_var if not right_var else f"{left_var} + {right_var}"
+            chart_title = f"{crank_text} - {pair_title}"
             style_chart(chart, chart_title, marker_legend_indices)
             ws.insert_chart(5 + chart_idx * 23, 1, chart)
 
+    _add_analysis_notes_sheet(workbook, source_data, used_names=used_sheet_names)
     workbook.close()
     return output.getvalue()
 
 
-def tables_excel_bytes(tables: Mapping[str, pd.DataFrame], *, title: str | None = None) -> bytes:
+def tables_excel_bytes(
+    tables: Mapping[str, pd.DataFrame],
+    *,
+    title: str | None = None,
+    source_data: pd.DataFrame | Mapping[str, pd.DataFrame] | None = None,
+) -> bytes:
     """Create a simple formatted workbook containing one worksheet per table."""
     import xlsxwriter
 
@@ -832,11 +1080,17 @@ def tables_excel_bytes(tables: Mapping[str, pd.DataFrame], *, title: str | None 
 
     if not used_names:
         workbook.add_worksheet("Tables")
+    _add_analysis_notes_sheet(workbook, source_data, used_names=used_names)
     workbook.close()
     return output.getvalue()
 
 
-def raw_data_excel_bytes(data: pd.DataFrame, *, title: str = "Cycling FIT Lab Simple raw data") -> bytes:
+def raw_data_excel_bytes(
+    data: pd.DataFrame,
+    *,
+    title: str = "Cycling FIT Lab Simple raw data",
+    source_data: pd.DataFrame | Mapping[str, pd.DataFrame] | None = None,
+) -> bytes:
     """Create a raw-data workbook with sample-level Sad/Happy window highlighting."""
     import xlsxwriter
 
@@ -910,5 +1164,6 @@ def raw_data_excel_bytes(data: pd.DataFrame, *, title: str = "Cycling FIT Lab Si
         max_len = max([len(str(name))] + [len(str(v)) for v in values.head(250)]) if len(values) else len(str(name))
         ws.set_column(col_idx, col_idx, min(max(max_len + 2, 11), 28))
 
+    _add_analysis_notes_sheet(workbook, source_data)
     workbook.close()
     return output.getvalue()

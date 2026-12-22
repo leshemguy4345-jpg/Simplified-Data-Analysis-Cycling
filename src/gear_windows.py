@@ -22,7 +22,7 @@ CORE_VARIABLES: dict[str, tuple[str, str]] = {
 PHASE_SCOPES = ("Increasing", "Decreasing", "Whole trial")
 DEFAULT_SAD_WINDOW_S = 3.0
 DEFAULT_SAD_SEARCH_S = 7.0
-DEFAULT_SHIFT_CLUSTER_S = 5.0
+DEFAULT_SHIFT_CLUSTER_S = 7.0
 DEFAULT_HAPPY_WINDOW_S = 5.0
 
 
@@ -91,7 +91,7 @@ def _shift_clusters_by_gap(stage_shifts: pd.DataFrame, cluster_s: float) -> list
         first_t = float(work.iloc[i]["__event_time"])
         end_t = first_t + float(cluster_s)
         j = i + 1
-        while j < len(work) and float(work.iloc[j]["__event_time"]) <= end_t:
+        while j < len(work) and float(work.iloc[j]["__event_time"]) < end_t:
             j += 1
         clusters.append(work.iloc[i:j].copy())
         i = j
@@ -365,11 +365,11 @@ def _clusters_from_expected_shifts(
         end_t = start_t + float(cluster_s)
         grouped = stage_shifts.loc[
             stage_shifts["__event_time"].ge(start_t)
-            & stage_shifts["__event_time"].le(end_t)
+            & stage_shifts["__event_time"].lt(end_t)
         ].sort_values("__event_time").copy()
         clusters.append((first, grouped))
         i += 1
-        while i < len(expected) and float(expected.iloc[i]["__event_time"]) <= end_t:
+        while i < len(expected) and float(expected.iloc[i]["__event_time"]) < end_t:
             i += 1
     return clusters
 
@@ -387,14 +387,14 @@ def shift_decision_clusters(df: pd.DataFrame, cluster_s: float = DEFAULT_SHIFT_C
         start_t = float(first["__event_time"])
         end_t = start_t + float(cluster_s)
         group = shifts.loc[
-            shifts["__event_time"].ge(start_t) & shifts["__event_time"].le(end_t)
+            shifts["__event_time"].ge(start_t) & shifts["__event_time"].lt(end_t)
         ]
         first["__cluster_shift_count"] = int(len(group))
         first["__cluster_end_time"] = float(group["__event_time"].max())
         first["__suppressed_shifts"] = int(max(0, len(group) - 1))
         rows.append(first)
         i += 1
-        while i < len(shifts) and float(shifts.iloc[i]["__event_time"]) <= end_t:
+        while i < len(shifts) and float(shifts.iloc[i]["__event_time"]) < end_t:
             i += 1
     return pd.DataFrame(rows).reset_index(drop=True)
 
@@ -410,19 +410,21 @@ def bad_gear_windows(
     """Return cadence-extreme Sad windows for distinct shift decisions.
 
     A Sad decision is the first shift in a fixed ``cluster_s``-second gear-search cluster.
-    Rapid follow-up shifts inside that window are treated as the same attempt to
-    find a better gear and do not create additional Sad events. The cluster is
-    anchored to the first shift and is not extended by later shifts. The first shift
+    A follow-up shift strictly less than ``cluster_s`` seconds after the first
+    shift is treated as the same attempt to find a better gear and does not
+    create an additional Sad event. The cluster is anchored to the first shift
+    and is not extended by later shifts. The first shift
     must be in the physiologically expected direction: Easier while grade is
     increasing, Harder while grade is decreasing.
 
-    For each qualifying decision, search up to ``search_s`` seconds before the
-    shift without crossing a previous shift, and select the contiguous
-    ``window_s`` interval with the most extreme cadence: lowest during Increasing
-    grade, highest during Decreasing grade. All reported variables are averaged
-    over that selected interval. A separate 1-second trigger cadence is then
-    identified inside the selected Sad window using the same phase-specific
-    extreme criterion.
+    For an isolated qualifying shift, search up to ``search_s`` seconds before
+    the shift without crossing a previous shift and select the contiguous
+    ``window_s`` interval with the most extreme mean cadence: lowest during
+    Increasing grade, highest during Decreasing grade. For a shift cluster, search
+    only the 3 seconds before the first shift and select the most extreme
+    contiguous 1-second cadence interval. All reported variables are averaged
+    over the selected Sad interval. Trigger cadence is the most extreme 1-second
+    cadence inside that selected interval.
     """
     variables = CORE_VARIABLES if variables is None else variables
     transitions = _filter_scope(_nominal_transitions(df), scope)
@@ -458,13 +460,22 @@ def bad_gear_windows(
             event_time = float(first["__event_time"])
             prior = shifts.loc[shifts["__event_time"].lt(event_time), "__event_time"]
             previous_shift_time = float(prior.max()) if len(prior) else None
+
+            # Isolated decisions use the most extreme 3 s mean cadence found
+            # anywhere in the prior 7 s. If a follow-up shift occurs less than
+            # 7 s after the first shift, the decision is treated as a rapid
+            # gear-search cluster: search only the prior 3 s and select the
+            # most extreme contiguous 1 s cadence interval.
+            is_cluster = len(cluster) > 1
+            selected_window_s = 1.0 if is_cluster else float(window_s)
+            selected_search_s = 3.0 if is_cluster else float(search_s)
             selected = _extreme_cadence_subwindow(
                 df,
                 event_time_s=event_time,
                 stage_start_s=stage_start,
                 phase=phase,
-                window_s=window_s,
-                search_s=search_s,
+                window_s=selected_window_s,
+                search_s=selected_search_s,
                 previous_shift_time_s=previous_shift_time,
             )
             if selected is None:
@@ -485,12 +496,14 @@ def bad_gear_windows(
                 "Event time (s)": event_time,
                 "Search window start (s)": max(
                     stage_start,
-                    event_time - float(search_s),
+                    event_time - float(selected_search_s),
                     float(previous_shift_time) if previous_shift_time is not None else -np.inf,
                 ),
                 "Search window end (s)": event_time,
                 "Window start (s)": float(selected_start),
                 "Window end (s)": float(selected_end),
+                "Sad window duration (s)": float(selected_window_s),
+                "Sad window type": "Shift cluster" if is_cluster else "Isolated shift",
                 "Samples": n_samples,
                 "Trigger window start (s)": float(trigger_start) if np.isfinite(trigger_start) else np.nan,
                 "Trigger window end (s)": float(trigger_end) if np.isfinite(trigger_end) else np.nan,
@@ -514,9 +527,17 @@ def bad_gear_windows(
                 "Stage start (s)": stage_start,
                 "Stage end (s)": stage_end,
                 "Sad cadence criterion": (
-                    "Lowest 3 s mean cadence within up to prior 7 s"
-                    if phase == "Increasing"
-                    else "Highest 3 s mean cadence within up to prior 7 s"
+                    (
+                        "Lowest 1 s cadence within prior 3 s because a follow-up shift occurred <7 s later"
+                        if phase == "Increasing"
+                        else "Highest 1 s cadence within prior 3 s because a follow-up shift occurred <7 s later"
+                    )
+                    if is_cluster
+                    else (
+                        "Lowest 3 s mean cadence within up to prior 7 s"
+                        if phase == "Increasing"
+                        else "Highest 3 s mean cadence within up to prior 7 s"
+                    )
                 ),
                 "Selected cadence mean (rpm)": float(cadence_score),
             }
@@ -594,9 +615,11 @@ def paired_gear_windows(
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return all Sad shift windows and scheduled Happy steady-state windows.
 
-    Sad and Happy intentionally use different default lengths. Sad selects the
-    cadence-extreme 3 s interval within up to the 7 s before each distinct shift
-    decision, while Happy uses 5 s before each scheduled stage boundary.
+    Sad and Happy intentionally use different default lengths. An isolated Sad
+    decision selects the cadence-extreme 3 s interval within up to the 7 s before
+    the shift. A rapid shift cluster (<7 s to a follow-up shift) instead selects
+    the most extreme 1 s cadence within the 3 s before the first shift. Happy uses
+    5 s before each scheduled stage boundary.
     ``window_s`` is retained as a backward-compatible override that sets both
     analysis lengths to the same value.
     """
@@ -616,7 +639,7 @@ def bad_happy_summary(
     sad_window_s: float = DEFAULT_SAD_WINDOW_S,
     happy_window_s: float = DEFAULT_HAPPY_WINDOW_S,
 ) -> pd.DataFrame:
-    """Summary across cadence-selected 3 s Sad windows, 1 s trigger cadence, and 5 s Happy windows."""
+    """Summary across cadence-selected Sad windows and 5 s Happy windows."""
     variables = CORE_VARIABLES if variables is None else variables
     sad, happy = paired_gear_windows(
         df,
