@@ -92,3 +92,36 @@ def test_full_pipeline_with_uneven_stage_lengths():
     assert folded_difference_table(out, "cadence")["Grade (%)"].tolist() == [0, 1, 2, 3, 4, 5, 6]
     prog = add_stage_progress(out)
     assert prog["stage_progress"].dropna().between(0, 1).all()
+
+
+def test_auto_grade_lag_estimates_systematic_delay_and_preserves_jitter():
+    df, truth = make_ride_human(lag_s=6)
+    out = add_stage_columns(
+        _prep(df), 6.0, 1.0, start_offset_s=1.0,
+        refine_boundaries=True, auto_grade_lag=True,
+    )
+    lag_used = float(out["protocol_grade_lag_s_used"].iloc[0])
+    assert 4.5 <= lag_used <= 7.5
+    assert bool(out["protocol_grade_lag_auto"].iloc[0])
+    no_fix = add_stage_columns(
+        _prep(df), 6.0, 1.0, start_offset_s=1.0,
+        refine_boundaries=True, auto_grade_lag=False, grade_lag_s=0.0,
+    )
+    assert _errors(out, truth) < _errors(no_fix, truth)
+    assert _errors(out, truth) <= 36
+    assert "auto lag corrected" in out["grade_source"].iloc[0]
+
+
+def test_auto_grade_lag_can_be_disabled_to_restore_previous_behavior():
+    df, _truth = make_ride_human(lag_s=6)
+    old = add_stage_columns(
+        _prep(df), 6.0, 1.0, start_offset_s=1.0,
+        refine_boundaries=True, auto_grade_lag=False, grade_lag_s=0.0,
+    )
+    auto = add_stage_columns(
+        _prep(df), 6.0, 1.0, start_offset_s=1.0,
+        refine_boundaries=True, auto_grade_lag=True,
+    )
+    assert float(old["protocol_grade_lag_s_used"].iloc[0]) == 0.0
+    assert float(auto["protocol_grade_lag_s_used"].iloc[0]) > 0.0
+    assert not old["stage_boundary_shift_s"].equals(auto["stage_boundary_shift_s"])
